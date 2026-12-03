@@ -28,7 +28,7 @@ import {
 } from "@draftworks/core";
 import { Document } from "./document";
 import { PluginManager } from "./pluginManager";
-import { importFiles } from "./utils";
+import { fileNameFromUrl, importFiles } from "./utils";
 
 export interface ApplicationOptions {
     visualFactory: IVisualFactory;
@@ -235,8 +235,8 @@ export class Application extends Observable implements IApplication {
 
     async loadFileFromUrl(url: string): Promise<void> {
         return Promise.try(async () => {
-            const filename = url.substring(url.lastIndexOf("/") + 1);
-            if (!filename || !filename.includes(".")) {
+            const filename = fileNameFromUrl(url);
+            if (!filename) {
                 throw new Error(`No file name in url: ${url}`);
             }
 

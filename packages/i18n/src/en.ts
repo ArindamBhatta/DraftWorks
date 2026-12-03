@@ -195,6 +195,7 @@ export default {
         "common.warning": "Warning",
         "common.trust": "Trust",
         "common.dontTrust": "Don't Trust",
+        "civilsite.send": "Send to CivilSite",
         // Dialog
         "dialog.title.aiBaseUrl": "Proxy URL (optional)",
         "dialog.title.aiKey": "{0} API key",
@@ -922,6 +923,7 @@ export default {
         "toast.offset.failed": "Cannot offset that object by that distance",
         "toast.read.error": "Read error",
         "toast.select.noSelected": "No selected",
+        "toast.civilsite.nothingPicked": "Pick a closed outline (use BOUNDARY to make one) or a line first",
         "toast.join.failed":
             "Those objects cannot be joined - join collinear lines, or objects that form an unbroken chain",
         "toast.layer.notIsolated": "No layers are isolated",

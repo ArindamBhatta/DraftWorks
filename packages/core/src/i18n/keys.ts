@@ -190,6 +190,7 @@ export const I18N_KEYS = [
     "common.warning",
     "common.trust",
     "common.dontTrust",
+    "civilsite.send",
     // Dialog
     "dialog.title.aiBaseUrl",
     "dialog.title.aiKey",
@@ -904,6 +905,7 @@ export const I18N_KEYS = [
     "toast.offset.failed",
     "toast.read.error",
     "toast.select.noSelected",
+    "toast.civilsite.nothingPicked",
     "toast.join.failed",
     "toast.join.needTwo",
     "toast.layer.notIsolated",
