@@ -1,6 +1,7 @@
 import { promptDrawingSetupIfFirstRun } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
+import { civilSiteChannel, mountCivilSiteButton } from "./civilSite";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
 
@@ -14,7 +15,9 @@ document.body.appendChild(loading);
 async function handleApplicationBuilt(app: IApplication) {
     document.body.removeChild(loading);
 
-    const { plugins, fileUrl } = parseStartupParams(window.location.search);
+    const { plugins, fileUrl, host } = parseStartupParams(window.location.search);
+    const channel = civilSiteChannel(host);
+    if (channel) mountCivilSiteButton(app, channel);
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);
