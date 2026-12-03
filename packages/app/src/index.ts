@@ -6,3 +6,4 @@ export * from "./io";
 export * from "./pluginManager";
 export * from "./services";
 export * from "./showPropertyEventHandler";
+export { fileNameFromUrl } from "./utils";
