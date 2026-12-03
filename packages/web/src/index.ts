@@ -1,7 +1,7 @@
 import { promptDrawingSetupIfFirstRun } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
-import { civilSiteChannel, mountCivilSiteButton } from "./civilSite";
+import { civilSiteChannel, mountCivilSiteButton, openForHost } from "./civilSite";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
 
@@ -24,7 +24,8 @@ async function handleApplicationBuilt(app: IApplication) {
     }
     if (fileUrl) {
         Logger.info(`loading file from: ${fileUrl}`);
-        await app.loadFileFromUrl(fileUrl);
+        if (channel) await openForHost(app, fileUrl, channel);
+        else await app.loadFileFromUrl(fileUrl);
         // Opening someone's drawing is not the moment to ask how a new one should be
         // set up - its units and dimension style came with the file.
         return;

@@ -1,3 +1,4 @@
+import { fileNameFromUrl } from "@draftworks/app";
 import {
     I18n,
     type IApplication,
@@ -8,18 +9,20 @@ import {
     PubSub,
     ShapeNode,
     ShapeTypes,
+    Transaction,
     UnitSetup,
 } from "@draftworks/core";
 
 /**
  * CivilSite (the site engineers' Android app) opens DraftWorks in a WebView with
  * `?host=civilsite&url=<drawing>`. The app adds a JavaScript channel named `CivilSite`;
- * DraftWorks answers through it with what the engineer picked, so a pour form can start
- * with the real slab area or beam length.
+ * DraftWorks answers through it. Messages (JSON strings):
  *
- * Message (JSON string): `{ "type": "pick", "areaMm2": number, "lengthMm": number, "count": number }`.
- * areaMm2 is the summed area of the closed shapes picked; lengthMm the summed length of
- * the open ones; count how many shapes were measured.
+ * - `{ "type": "opened" }` - the drawing is on screen.
+ * - `{ "type": "failed", "reason": string }` - it could not be opened; the app shows an error.
+ * - `{ "type": "pick", "areaMm2": number, "lengthMm": number, "count": number }` - what the
+ *   engineer picked: the summed area of the closed shapes, the summed length of the open
+ *   ones, and how many shapes were measured.
  */
 export interface HostChannel {
     postMessage(message: string): void;
@@ -75,6 +78,36 @@ export function measureShapes(shapes: IShape[], mmPerUnit: number): Measure {
     };
     shapes.forEach(visit);
     return { areaMm2: area * mmPerUnit * mmPerUnit, lengthMm: length * mmPerUnit, count: shapes.length };
+}
+
+/**
+ * Opens the app's drawing in a new, empty drawing and says whether it worked. Never
+ * into the drawing DraftWorks reopened from its last session: that would mix two
+ * drawings, and a failed load would leave the old one on screen looking like the new.
+ */
+export async function openForHost(app: IApplication, url: string, channel: HostChannel): Promise<void> {
+    const send = (message: object) => channel.postMessage(JSON.stringify(message));
+    try {
+        const name = fileNameFromUrl(url);
+        if (!name) throw new Error("no file name in the link");
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`download failed: ${response.status}`);
+        const file = new File([await response.blob()], name);
+
+        const document = await app.newDocument(name);
+        const before = document.modelManager.rootNode.size();
+        await Transaction.executeAsync(document, "import model", () =>
+            app.dataExchange.import(document, [file]),
+        );
+        // The importer reports a bad file with a toast and adds nothing.
+        if (document.modelManager.rootNode.size() === before)
+            throw new Error("nothing could be read from the file");
+
+        app.activeView?.cameraController.fitContent();
+        send({ type: "opened" });
+    } catch (error) {
+        send({ type: "failed", reason: error instanceof Error ? error.message : String(error) });
+    }
 }
 
 /** One button over the drawing: measures the selection and sends it to CivilSite. */

@@ -1,6 +1,6 @@
-import { type IShape, Result, ShapeTypes } from "@draftworks/core";
+import { type IApplication, type IShape, Result, ShapeTypes } from "@draftworks/core";
 import { expect, test } from "@rstest/core";
-import { civilSiteChannel, measureShapes } from "./civilSite";
+import { civilSiteChannel, measureShapes, openForHost } from "./civilSite";
 import { parseStartupParams } from "./startupParams";
 
 // Just enough of IShape for measuring: the kernel itself is not loaded in tests.
@@ -44,4 +44,61 @@ test("the button is only for CivilSite, and only when the app gave its channel",
     expect(civilSiteChannel("civilsite")).toBe(channel);
     expect(civilSiteChannel(undefined)).toBeUndefined();
     delete (globalThis as { CivilSite?: unknown }).CivilSite;
+});
+
+// An app whose importer adds `adds` nodes to the drawing it is given.
+function fakeApp(adds: number) {
+    const opened: string[] = [];
+    let nodes = 0;
+    const document = { modelManager: { rootNode: { size: () => nodes } } };
+    const app = {
+        newDocument: async (name: string) => {
+            opened.push(name);
+            nodes = 0;
+            return document;
+        },
+        dataExchange: {
+            import: async () => {
+                nodes += adds;
+            },
+        },
+        activeView: { cameraController: { fitContent() {} } },
+    } as unknown as IApplication;
+    return { app, opened };
+}
+
+async function openWith(adds: number, response: Response | Error) {
+    const sent: unknown[] = [];
+    const { app, opened } = fakeApp(adds);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+        if (response instanceof Error) throw response;
+        return response;
+    }) as typeof fetch;
+    try {
+        await openForHost(app, "https://x.supabase.co/storage/v1/object/sign/drawings/p1/d7.dwg?token=t", {
+            postMessage: (m) => sent.push(JSON.parse(m)),
+        });
+    } finally {
+        globalThis.fetch = realFetch;
+    }
+    return { sent, opened };
+}
+
+test("the app's drawing opens in a new drawing named after the file, and says so", async () => {
+    const { sent, opened } = await openWith(3, new Response("dwg bytes"));
+    expect(opened).toEqual(["d7.dwg"]);
+    expect(sent).toEqual([{ type: "opened" }]);
+});
+
+test("a download that fails, or a file nothing can be read from, is reported as failed", async () => {
+    const notFound = await openWith(3, new Response("", { status: 404 }));
+    expect(notFound.sent).toEqual([{ type: "failed", reason: "download failed: 404" }]);
+    expect(notFound.opened).toEqual([]);
+
+    const offline = await openWith(3, new Error("Failed to fetch"));
+    expect(offline.sent).toEqual([{ type: "failed", reason: "Failed to fetch" }]);
+
+    const unreadable = await openWith(0, new Response("not a drawing"));
+    expect(unreadable.sent).toEqual([{ type: "failed", reason: "nothing could be read from the file" }]);
 });
