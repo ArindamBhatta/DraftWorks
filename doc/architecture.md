@@ -144,7 +144,11 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
 - **`storage`** — `IndexedDBStorage implements IStorage` (document/plugin persistence).
 - **`web`** — the actual HTML entry point: `index.ts` bootstraps `AppBuilder`,
   `loading.ts` is the loading screen, `startupParams.ts` parses `?plugin=`/`?url=`/
-  `?model=` query params.
+  `?model=`/`?host=`/`?mode=` query params. `civilSite.ts` is the CivilSite (Android
+  WebView) bridge: `?host=civilsite&url=…` opens the full editor, and `&mode=view` /
+  `&mode=pick` open the phone viewer in `viewer/` instead - one-finger pan, measure
+  distance and area by tapping corners, and in pick mode the pour area list that is
+  sent back through the `CivilSite` channel. Nothing the viewer draws is saved.
 
 ### `plugins/`
 

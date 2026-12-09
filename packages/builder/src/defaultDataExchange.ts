@@ -1,4 +1,5 @@
 import {
+    DXF_UNITS,
     DxfParseError,
     detectDrawingFormat,
     dimensionStylesForExport,
@@ -8,7 +9,14 @@ import {
     readDxf,
     writeDxf,
 } from "@draftworks/app";
-import { I18n, type IDataExchange, type IDocument, PubSub, type VisualNode } from "@draftworks/core";
+import {
+    type BaseUnit,
+    I18n,
+    type IDataExchange,
+    type IDocument,
+    PubSub,
+    type VisualNode,
+} from "@draftworks/core";
 
 /**
  * DWG and DXF, both directions.
@@ -36,6 +44,8 @@ import { I18n, type IDataExchange, type IDocument, PubSub, type VisualNode } fro
  * there on what survives a round trip.
  */
 export class DefaultDataExchange implements IDataExchange {
+    lastImportUnit: BaseUnit | undefined;
+
     importFormats(): string[] {
         // DWG first: it is what the file picker should suggest, because it is what the
         // user is most likely holding.
@@ -55,6 +65,7 @@ export class DefaultDataExchange implements IDataExchange {
     }
 
     private async importSingleFile(document: IDocument, file: File): Promise<void> {
+        this.lastImportUnit = undefined;
         let bytes: Uint8Array;
         try {
             bytes = new Uint8Array(await file.arrayBuffer());
@@ -69,6 +80,9 @@ export class DefaultDataExchange implements IDataExchange {
         let result: ReturnType<typeof dxfToNodes>;
         try {
             const drawing = readDxf(content);
+            this.lastImportUnit = (Object.keys(DXF_UNITS) as (keyof typeof DXF_UNITS)[]).find(
+                (unit): unit is BaseUnit => unit !== "unitless" && DXF_UNITS[unit] === drawing.insUnits,
+            );
             result = dxfToNodes(document, drawing, file.name);
         } catch (error) {
             const message =

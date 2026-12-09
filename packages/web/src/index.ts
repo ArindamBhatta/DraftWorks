@@ -1,9 +1,10 @@
 import { promptDrawingSetupIfFirstRun } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
-import { civilSiteChannel, mountCivilSiteButton, openForHost } from "./civilSite";
+import { civilSiteChannel, openForHost } from "./civilSite";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
+import { Viewer } from "./viewer/viewer";
 
 //step1: creating an instance of Loading class
 const loading = new Loading();
@@ -15,9 +16,11 @@ document.body.appendChild(loading);
 async function handleApplicationBuilt(app: IApplication) {
     document.body.removeChild(loading);
 
-    const { plugins, fileUrl, host } = parseStartupParams(window.location.search);
+    const { plugins, fileUrl, host, mode } = parseStartupParams(window.location.search);
     const channel = civilSiteChannel(host);
-    if (channel) mountCivilSiteButton(app, channel);
+    // mode=view / mode=pick: the phone viewer. With a host but no mode, the full
+    // editor - and no send button: only pick mode sends anything back.
+    const viewer = mode ? new Viewer(app, mode, channel) : undefined;
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);
@@ -26,6 +29,7 @@ async function handleApplicationBuilt(app: IApplication) {
         Logger.info(`loading file from: ${fileUrl}`);
         if (channel) await openForHost(app, fileUrl, channel);
         else await app.loadFileFromUrl(fileUrl);
+        viewer?.refresh();
         // Opening someone's drawing is not the moment to ask how a new one should be
         // set up - its units and dimension style came with the file.
         return;
@@ -34,7 +38,8 @@ async function handleApplicationBuilt(app: IApplication) {
     // AppBuilder has already opened a blank drawing, so the editor is behind these
     // dialogs rather than a spinner. Deliberately not awaited by build(): the loading
     // overlay has to come down first, or it would sit on top of the dialogs.
-    await promptDrawingSetupIfFirstRun();
+    // The phone viewer only reads drawings; there is nothing for it to set up.
+    if (!viewer) await promptDrawingSetupIfFirstRun();
 }
 
 try {

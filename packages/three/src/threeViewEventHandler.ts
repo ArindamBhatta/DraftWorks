@@ -6,6 +6,18 @@ interface MouseDownData {
 }
 
 const MOUSE_MIDDLE = 4;
+const MOUSE_LEFT = 1;
+/** Two taps closer than this in time and space are a double tap. */
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_PX = 30;
+/** A touch that moves less than this before it lifts is a tap, not a drag. */
+const TAP_MOVE_PX = 10;
+
+interface TouchPoint {
+    x: number;
+    y: number;
+    time: number;
+}
 
 /**
  * View navigation for a 2D drafting view: middle-drag pans, wheel zooms, middle
@@ -22,7 +34,21 @@ export class ThreeViewHandler implements IEventHandler {
 
     isEnabled = true;
 
+    /**
+     * The phone viewer's navigation: one finger (or the left mouse button) drags the
+     * view, two fingers pinch, a double tap fits. Off in the full editor, where one
+     * finger belongs to selection and only two fingers move the view.
+     */
+    panMode = false;
+    /** Touches currently down, so a one-finger pan stops the moment a second lands. */
+    private readonly _touches = new Map<number, TouchPoint>();
+    /** Where the single panning finger was last seen; unset while two are down. */
+    private _panLast: { x: number; y: number } | undefined;
+    /** The last finished tap, for spotting a double tap. */
+    private _lastTap: TouchPoint | undefined;
+
     dispose() {
+        this._touches.clear();
         this.clearTimeout();
         this.lastPointerEventMap.clear();
         this.currentPointerEventMap.clear();
@@ -44,7 +70,7 @@ export class ThreeViewHandler implements IEventHandler {
     }
 
     private handleMouseMove(view: IView, event: PointerEvent) {
-        if (event.buttons !== MOUSE_MIDDLE) {
+        if (event.buttons !== MOUSE_MIDDLE && !(this.panMode && event.buttons === MOUSE_LEFT)) {
             return;
         }
 
@@ -62,6 +88,12 @@ export class ThreeViewHandler implements IEventHandler {
     }
 
     private handleTouchMove(view: IView, event: PointerEvent) {
+        if (this.panMode && this._touches.size === 1 && this._panLast) {
+            view.cameraController.pan(event.offsetX - this._panLast.x, event.offsetY - this._panLast.y);
+            this._panLast = { x: event.offsetX, y: event.offsetY };
+            return;
+        }
+
         if (!this.currentPointerEventMap.has(event.pointerId)) {
             this.currentPointerEventMap.set(event.pointerId, event);
             return;
@@ -109,10 +141,51 @@ export class ThreeViewHandler implements IEventHandler {
             this.handleMouseDown(event, view);
         } else {
             this.lastPointerEventMap.set(event.pointerId, event);
+            this.touchDown(view, event);
         }
     }
 
+    private touchDown(view: IView, event: PointerEvent) {
+        const point = { x: event.offsetX, y: event.offsetY, time: Date.now() };
+        this._touches.set(event.pointerId, point);
+        if (!this.panMode) return;
+        if (this._touches.size !== 1) {
+            // A second finger: the pinch code takes over, and no tap is in progress.
+            this._panLast = undefined;
+            this._lastTap = undefined;
+            return;
+        }
+        this._panLast = { x: point.x, y: point.y };
+        const last = this._lastTap;
+        if (
+            last &&
+            point.time - last.time < DOUBLE_TAP_MS &&
+            this.distance(point.x, point.y, last.x, last.y) < DOUBLE_TAP_PX
+        ) {
+            this._lastTap = undefined;
+            view.cameraController.fitContent();
+            view.update();
+        }
+    }
+
+    private touchUp(event: PointerEvent) {
+        const down = this._touches.get(event.pointerId);
+        const wasSingle = this._touches.size === 1;
+        this._touches.delete(event.pointerId);
+        this._panLast = undefined;
+        if (!down || !this.panMode) return;
+        const moved = this.distance(down.x, down.y, event.offsetX, event.offsetY);
+        this._lastTap =
+            wasSingle && moved < TAP_MOVE_PX
+                ? { x: event.offsetX, y: event.offsetY, time: Date.now() }
+                : undefined;
+    }
+
     private handleMouseDown(event: PointerEvent, view: IView) {
+        if (this.panMode && event.buttons === MOUSE_LEFT) {
+            this._offsetPoint = { x: event.offsetX, y: event.offsetY };
+            return;
+        }
         if (this._lastDown && this._lastDown.time + 500 > Date.now() && event.buttons === MOUSE_MIDDLE) {
             this._lastDown = undefined;
             view.cameraController.fitContent();
@@ -135,6 +208,7 @@ export class ThreeViewHandler implements IEventHandler {
 
     pointerOut(view: IView, event: PointerEvent): void {
         this._lastDown = undefined;
+        if (event.pointerType !== "mouse" && this._touches.has(event.pointerId)) this.touchUp(event);
         this.lastPointerEventMap.delete(event.pointerId);
         this.currentPointerEventMap.delete(event.pointerId);
     }
@@ -147,6 +221,7 @@ export class ThreeViewHandler implements IEventHandler {
             }, 500);
         }
         this._offsetPoint = undefined;
+        if (event.pointerType !== "mouse") this.touchUp(event);
         this.lastPointerEventMap.delete(event.pointerId);
         this.currentPointerEventMap.delete(event.pointerId);
     }

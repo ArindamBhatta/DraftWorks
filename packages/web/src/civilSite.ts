@@ -1,28 +1,28 @@
 import { fileNameFromUrl } from "@draftworks/app";
 import {
-    I18n,
     type IApplication,
     type IEdge,
     type IFace,
     type IShape,
     type IWire,
-    PubSub,
-    ShapeNode,
     ShapeTypes,
     Transaction,
     UnitSetup,
+    type XYZ,
 } from "@draftworks/core";
 
 /**
  * CivilSite (the site engineers' Android app) opens DraftWorks in a WebView with
- * `?host=civilsite&url=<drawing>`. The app adds a JavaScript channel named `CivilSite`;
- * DraftWorks answers through it. Messages (JSON strings):
+ * `?host=civilsite&mode=view|pick&url=<drawing>` (see startupParams.ts). The app adds a
+ * JavaScript channel named `CivilSite`; DraftWorks answers through it. Messages (JSON
+ * strings):
  *
  * - `{ "type": "opened" }` - the drawing is on screen.
  * - `{ "type": "failed", "reason": string }` - it could not be opened; the app shows an error.
- * - `{ "type": "pick", "areaMm2": number, "lengthMm": number, "count": number }` - what the
- *   engineer picked: the summed area of the closed shapes, the summed length of the open
- *   ones, and how many shapes were measured.
+ * - `{ "type": "pick", "areaMm2", "lengthMm", "count", "parts" }` - sent from pick mode
+ *   by "Use this area": the net area (areas minus openings), the summed beam length, how
+ *   many parts were added, and each part with its own size and its points in mm. See
+ *   viewer/measure.ts, pickMessage.
  */
 export interface HostChannel {
     postMessage(message: string): void;
@@ -102,6 +102,10 @@ export async function openForHost(app: IApplication, url: string, channel: HostC
         // The importer reports a bad file with a toast and adds nothing.
         if (document.modelManager.rootNode.size() === before)
             throw new Error("nothing could be read from the file");
+        // Every size sent back is in mm, so the drawing unit has to be the file's own.
+        // The editor's default is inches, and a WebView starts with nothing saved: a
+        // unitless site drawing is taken as mm, which is what site drawings are in.
+        UnitSetup.configure({ baseUnit: app.dataExchange.lastImportUnit ?? "mm" });
 
         app.activeView?.cameraController.fitContent();
         send({ type: "opened" });
@@ -110,34 +114,21 @@ export async function openForHost(app: IApplication, url: string, channel: HostC
     }
 }
 
-/** One button over the drawing: measures the selection and sends it to CivilSite. */
-export function mountCivilSiteButton(app: IApplication, channel: HostChannel) {
-    const button = document.createElement("button");
-    button.textContent = I18n.translate("civilsite.send");
-    Object.assign(button.style, {
-        position: "fixed",
-        right: "16px",
-        bottom: "48px",
-        zIndex: "1000",
-        padding: "14px 20px",
-        border: "none",
-        borderRadius: "4px",
-        background: "#1565c0",
-        color: "#fff",
-        font: "600 16px system-ui, sans-serif",
-        boxShadow: "0 2px 8px rgba(0,0,0,.3)",
-    });
-    button.onclick = () => {
-        const nodes = app.activeView?.document.selection.getSelectedNodes() ?? [];
-        const shapes = nodes
-            .filter((n): n is ShapeNode => n instanceof ShapeNode && n.shape.isOk)
-            .map((n) => n.shape.value);
-        const measure = measureShapes(shapes, UnitSetup.millimetresPerUnit());
-        if (measure.count === 0 || (measure.areaMm2 === 0 && measure.lengthMm === 0)) {
-            PubSub.default.pub("showToast", "toast.civilsite.nothingPicked");
-            return;
-        }
-        channel.postMessage(JSON.stringify({ type: "pick", ...measure }));
-    };
-    document.body.appendChild(button);
+/**
+ * A beam picked by tapping its line: its length and its two ends, in drawing units for
+ * the ends and mm for the length. Undefined for anything closed, which has an area,
+ * not a length.
+ */
+export function beamOf(shape: IShape, mmPerUnit: number): { lengthMm: number; ends: [XYZ, XYZ] } | undefined {
+    const { lengthMm, areaMm2 } = measureShapes([shape], mmPerUnit);
+    if (lengthMm <= 0 || areaMm2 > 0) return undefined;
+    const edges = (
+        shape.shapeType === ShapeTypes.edge
+            ? [shape]
+            : shape.shapeType === ShapeTypes.wire
+              ? (shape as IWire).edgeLoop()
+              : shape.findSubShapes(ShapeTypes.edge)
+    ) as IEdge[];
+    if (edges.length === 0) return undefined;
+    return { lengthMm, ends: [edges[0].curve.startPoint(), edges.at(-1)!.curve.endPoint()] };
 }
