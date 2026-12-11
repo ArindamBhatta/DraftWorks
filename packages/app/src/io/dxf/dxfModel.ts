@@ -177,6 +177,30 @@ export interface DxfSolidEntity extends DxfCommon {
     normal: DxfVec;
 }
 
+/**
+ * One boundary loop of a hatch: always closed, as a bulge polyline in the hatch's own
+ * plane. A HATCH stores a loop either as a polyline or as a chain of edges; lines and
+ * arcs become straight and bulged segments here, and the rarer elliptic and spline edges
+ * arrive already sampled into short straight ones.
+ */
+export interface DxfHatchLoop {
+    vertices: DxfPolylineVertex[];
+}
+
+/**
+ * A filled area. Only its boundary is kept, not its pattern: DraftWorks paints the region
+ * as one tint, which is what reading a drawing on site needs - where the hatch is and how
+ * big it is (a cast slab, a wall in section).
+ */
+export interface DxfHatchEntity extends DxfCommon {
+    type: "hatch";
+    /** Group 2, e.g. SOLID or ANSI31. */
+    pattern: string;
+    loops: DxfHatchLoop[];
+    elevation: number;
+    normal: DxfVec;
+}
+
 /** A block reference. Flattened into its block's entities on import. */
 export interface DxfInsertEntity extends DxfCommon {
     type: "insert";
@@ -203,6 +227,7 @@ export type DxfEntity =
     | DxfDimensionEntity
     | DxfSplineEntity
     | DxfSolidEntity
+    | DxfHatchEntity
     | DxfInsertEntity;
 
 export interface DxfLayerRecord {

@@ -9,6 +9,7 @@
  * is what `collect` does.
  */
 
+import { readHatch } from "./dxfHatch";
 import {
     aciToRgb,
     DXF_UP,
@@ -396,6 +397,11 @@ function buildEntity(record: DxfRecord): DxfEntity | undefined {
             };
         case "DIMENSION":
             return buildDimension(tags, common);
+        case "HATCH": {
+            const hatch = readHatch(tags);
+            if (hatch.loops.length === 0) return undefined;
+            return { type: "hatch", ...common, ...hatch, normal: normalOf(tags) };
+        }
         default:
             return undefined;
     }

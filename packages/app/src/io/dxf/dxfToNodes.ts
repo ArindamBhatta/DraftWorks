@@ -22,18 +22,23 @@ import {
     type IDocument,
     type IEdge,
     type INode,
+    type IWire,
     type Layer,
+    Material,
     TextAnnotation,
+    VisualConfig,
     XYZ,
 } from "@draftworks/core";
 import { ArcNode } from "../../bodys/arc";
 import { CircleNode } from "../../bodys/circle";
 import { EllipseNode } from "../../bodys/ellipse";
+import { FaceNode } from "../../bodys/face";
 import { LineNode } from "../../bodys/line";
 import { PointNode } from "../../bodys/point";
 import { PolygonNode } from "../../bodys/polygon";
 import { WireNode } from "../../bodys/wire";
 import { bulgeArc, sampleCount, sampleSpline } from "./dxfGeometry";
+import { hatchRegions } from "./dxfHatch";
 import {
     DXF_TO_LINE_TYPE,
     type DxfArcEntity,
@@ -41,6 +46,7 @@ import {
     type DxfDrawing,
     type DxfEllipseEntity,
     type DxfEntity,
+    type DxfHatchEntity,
     type DxfPolylineEntity,
     type DxfSplineEntity,
     type DxfTextEntity,
@@ -171,10 +177,12 @@ export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: s
     const unsupported = new Set(drawing.unsupported);
 
     const nodes: INode[] = [];
+    const paint = hatchPainter(document);
     flatten(drawing.entities, blocks, Placement.identity(), 0, (entity, placement) => {
         const built = buildNode(document, entity, placement, unsupported);
         for (const node of built) {
             applyProperties(node, entity, layers, document);
+            if (entity.type === "hatch" && node instanceof FaceNode) paint(node, entity);
             nodes.push(node);
         }
     });
@@ -323,10 +331,88 @@ function buildNode(
         case "dimension":
             return [buildDimension(document, entity, placement)];
 
+        case "hatch":
+            return buildHatch(document, entity, placement);
+
         default:
             unsupported.add(String((entity as { type?: string }).type ?? "unknown"));
             return [];
     }
+}
+
+/**
+ * A hatch becomes one filled face per outer loop, its holes cut out - so tapping it
+ * gives that region's real area, islands already taken away. A loop the kernel cannot
+ * turn into a face is skipped rather than failing the import.
+ */
+function buildHatch(document: IDocument, entity: DxfHatchEntity, placement: Placement): INode[] {
+    const wires = entity.loops.map((loop) =>
+        loopWire(
+            {
+                type: "polyline",
+                layer: entity.layer,
+                vertices: loop.vertices,
+                closed: true,
+                elevation: entity.elevation,
+                normal: entity.normal,
+            },
+            placement,
+        ),
+    );
+    const nodes: INode[] = [];
+    for (const region of hatchRegions(entity.loops)) {
+        const outer = wires[region.outer];
+        if (!outer) continue;
+        const holes = region.holes.map((i) => wires[i]).filter((w): w is IWire => w !== undefined);
+        const face = new FaceNode({ document, shapes: [outer, ...holes] });
+        face.name = "Hatch";
+        const shape = face.generateShape();
+        if (!shape.isOk) continue;
+        shape.value.dispose();
+        face.filled = true;
+        nodes.push(face);
+    }
+    return nodes;
+}
+
+/** A closed bulge polyline as one wire, sampled when the placement would bend its arcs. */
+function loopWire(entity: DxfPolylineEntity, placement: Placement): IWire | undefined {
+    const edges: IEdge[] = [];
+    if (!placement.isSimilarity) {
+        const points = samplePolyline(entity, placement).map(toXYZ);
+        for (let i = 0; i < points.length; i++) {
+            const a = points[i];
+            const b = points[(i + 1) % points.length];
+            if (a.sub(b).length() < 1e-9) continue;
+            const line = shapeFactory.line(a, b);
+            if (line.isOk) edges.push(line.value);
+        }
+    } else {
+        edges.push(...polylineEdges(entity, placement));
+    }
+    if (edges.length === 0) return undefined;
+    const wire = shapeFactory.wire(edges);
+    return wire.isOk ? wire.value : undefined;
+}
+
+/**
+ * One translucent material per colour, shared by every hatch of that colour in the file:
+ * the region reads as filled while the lines under it stay visible.
+ */
+function hatchPainter(document: IDocument) {
+    const materials = new Map<number, Material>();
+    return (node: FaceNode, entity: DxfHatchEntity) => {
+        const layer = document.modelManager.layers.find((l) => l.id === node.layerId);
+        const color = entity.color ?? layer?.color ?? VisualConfig.defaultEdgeColor;
+        let material = materials.get(color);
+        if (!material) {
+            material = new Material({ document, name: "Hatch", color });
+            material.opacity = 0.35;
+            document.modelManager.materials.push(material);
+            materials.set(color, material);
+        }
+        node.materialId = material.id;
+    };
 }
 
 function buildCircle(document: IDocument, entity: DxfCircleEntity, placement: Placement): INode[] {
@@ -428,6 +514,16 @@ function buildPolyline(document: IDocument, entity: DxfPolylineEntity, placement
         return [polygonFrom(document, samplePolyline(entity, placement), entity.closed)];
     }
 
+    const edges = polylineEdges(entity, placement);
+    if (edges.length === 0) return [];
+    return [new WireNode({ document, edges })];
+}
+
+/** A bulge polyline's line and arc edges, for a placement that keeps arcs round. */
+function polylineEdges(entity: DxfPolylineEntity, placement: Placement): IEdge[] {
+    const vertices = entity.vertices;
+    const at = (index: number) =>
+        place(dxfVec(vertices[index].x, vertices[index].y, entity.elevation), entity.normal, placement);
     const normal = toXYZ(placement.vector(entity.normal));
     const flipped = placement.determinant < 0;
     const edges: IEdge[] = [];
@@ -451,9 +547,7 @@ function buildPolyline(document: IDocument, entity: DxfPolylineEntity, placement
         const edge = shapeFactory.arc(normal, center, start, flipped ? -arc.sweep : arc.sweep);
         if (edge.isOk) edges.push(edge.value);
     }
-
-    if (edges.length === 0) return [];
-    return [new WireNode({ document, edges })];
+    return edges;
 }
 
 /**
