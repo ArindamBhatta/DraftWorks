@@ -20,7 +20,7 @@ import { Overlay, OverlayColors } from "./overlay";
 import { PickPanel } from "./pickPanel";
 import { Tracer } from "./tracer";
 import { pickedDistanceMm, tracedAreaMm2 } from "./units";
-import { viewerCss } from "./viewerStyle";
+import { useViewerCss } from "./viewerStyle";
 
 /**
  * Snap while a viewer tool runs. A fingertip is far less exact than a mouse, so the
@@ -65,7 +65,7 @@ export class Viewer {
         channel: HostChannel | undefined,
     ) {
         document.documentElement.classList.add("dw-viewer");
-        document.head.append(el("style", { textContent: viewerCss }));
+        useViewerCss();
 
         this.backgroundButton = button("civilsite.background.white", this.toggleBackground);
         const measureDistance = button("civilsite.distance", () => void this.measureDistance());

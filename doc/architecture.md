@@ -149,6 +149,9 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
   `&mode=pick` open the phone viewer in `viewer/` instead - one-finger pan, measure
   distance and area by tapping corners, and in pick mode the pour area list that is
   sent back through the `CivilSite` channel. Nothing the viewer draws is saved.
+  DraftWorks itself opened on a phone (`viewer/phoneStart.ts`) asks for a drawing and
+  opens it in the same viewer; saying no suggests the browser's Desktop site, which
+  gives the full editor.
 
 ### `plugins/`
 

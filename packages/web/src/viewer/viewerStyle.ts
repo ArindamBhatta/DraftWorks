@@ -72,7 +72,7 @@ html.dw-viewer chili3d-main-window {
     display: flex;
     padding-top: env(safe-area-inset-top);
 }
-.dw-toolbar .dw-btn { flex: 1 1 0; min-width: 0; }
+.dw-toolbar .dw-btn { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 13px; }
 
 .dw-bottom {
     left: 0;
@@ -164,4 +164,44 @@ html.dw-viewer chili3d-main-window {
     border-radius: 0;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
+
+/* The bottom sheet DraftWorks shows when it is opened on a phone. */
+.dw-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1002;
+    background: rgba(0, 0, 0, 0.55);
+}
+.dw-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1003;
+    box-sizing: border-box;
+    padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font: 15px system-ui, sans-serif;
+    color: #fff;
+    background: #1f2328;
+    border-top: 1px solid #3a4048;
+    border-radius: 0;
+}
+.dw-sheet :is(div, span) { color: inherit; }
+.dw-sheet .dw-title { font: 700 19px system-ui, sans-serif; }
+.dw-sheet .dw-body { color: #c4cbd2; line-height: 1.45; }
+.dw-sheet .dw-error { color: #ff8a80; }
+.dw-sheet .dw-actions { gap: 8px; }
+.dw-sheet .dw-btn { min-height: 48px; font-size: 15px; }
 `;
+
+/** Puts the viewer's styles on the page, once. */
+export function useViewerCss() {
+    if (document.getElementById("dw-viewer-css")) return;
+    const style = document.createElement("style");
+    style.id = "dw-viewer-css";
+    style.textContent = viewerCss;
+    document.head.append(style);
+}

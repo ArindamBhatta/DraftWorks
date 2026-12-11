@@ -88,30 +88,39 @@ export function measureShapes(shapes: IShape[], mmPerUnit: number): Measure {
 export async function openForHost(app: IApplication, url: string, channel: HostChannel): Promise<void> {
     const send = (message: object) => channel.postMessage(JSON.stringify(message));
     try {
-        const name = fileNameFromUrl(url);
-        if (!name) throw new Error("no file name in the link");
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`download failed: ${response.status}`);
-        const file = new File([await response.blob()], name);
-
-        const document = await app.newDocument(name);
-        const before = document.modelManager.rootNode.size();
-        await Transaction.executeAsync(document, "import model", () =>
-            app.dataExchange.import(document, [file]),
-        );
-        // The importer reports a bad file with a toast and adds nothing.
-        if (document.modelManager.rootNode.size() === before)
-            throw new Error("nothing could be read from the file");
-        // Every size sent back is in mm, so the drawing unit has to be the file's own.
-        // The editor's default is inches, and a WebView starts with nothing saved: a
-        // unitless site drawing is taken as mm, which is what site drawings are in.
-        UnitSetup.configure({ baseUnit: app.dataExchange.lastImportUnit ?? "mm" });
-
-        app.activeView?.cameraController.fitContent();
+        await openForMeasuring(app, await fetchDrawing(url));
         send({ type: "opened" });
     } catch (error) {
         send({ type: "failed", reason: error instanceof Error ? error.message : String(error) });
     }
+}
+
+/** Downloads a drawing link as a file named after it. */
+export async function fetchDrawing(url: string): Promise<File> {
+    const name = fileNameFromUrl(url);
+    if (!name) throw new Error("no file name in the link");
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`download failed: ${response.status}`);
+    return new File([await response.blob()], name);
+}
+
+/**
+ * Opens a drawing file in a new, empty drawing, ready to be measured. Throws if
+ * nothing could be read from it.
+ */
+export async function openForMeasuring(app: IApplication, file: File): Promise<void> {
+    const document = await app.newDocument(file.name);
+    const before = document.modelManager.rootNode.size();
+    await Transaction.executeAsync(document, "import model", () => app.dataExchange.import(document, [file]));
+    // The importer reports a bad file with a toast and adds nothing.
+    if (document.modelManager.rootNode.size() === before)
+        throw new Error("nothing could be read from the file");
+    // Every size measured is in mm, so the drawing unit has to be the file's own. The
+    // editor's default is inches, and a phone or WebView starts with nothing saved: a
+    // unitless site drawing is taken as mm, which is what site drawings are in.
+    UnitSetup.configure({ baseUnit: app.dataExchange.lastImportUnit ?? "mm" });
+
+    app.activeView?.cameraController.fitContent();
 }
 
 /**

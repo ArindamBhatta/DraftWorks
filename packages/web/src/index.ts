@@ -1,9 +1,10 @@
 import { promptDrawingSetupIfFirstRun } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
-import { civilSiteChannel, openForHost } from "./civilSite";
+import { civilSiteChannel, fetchDrawing, openForHost, openForMeasuring } from "./civilSite";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
+import { isPhoneScreen, PhoneStart } from "./viewer/phoneStart";
 import { Viewer } from "./viewer/viewer";
 
 //step1: creating an instance of Loading class
@@ -24,6 +25,23 @@ async function handleApplicationBuilt(app: IApplication) {
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);
+    }
+    // DraftWorks itself (no host) on a phone: people come to read and measure a
+    // drawing, so it opens in the phone viewer - from the link if there is one, else
+    // the engineer is asked for a file. The editor stays for anyone who says no.
+    if (!host && isPhoneScreen()) {
+        const openViewer = () => new Viewer(app, "view", undefined).refresh();
+        if (fileUrl) {
+            try {
+                await openForMeasuring(app, await fetchDrawing(fileUrl));
+                openViewer();
+                return;
+            } catch (error) {
+                Logger.error(error);
+            }
+        }
+        new PhoneStart(app, openViewer);
+        return;
     }
     if (fileUrl) {
         Logger.info(`loading file from: ${fileUrl}`);
