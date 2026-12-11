@@ -40,7 +40,7 @@ const title = () => document.querySelector(".dw-sheet .dw-title")?.textContent;
 
 async function pickFile(adds: number) {
     let opened = 0;
-    new PhoneStart(fakeApp(adds), () => opened++);
+    new PhoneStart(fakeApp(adds), () => opened++).ask();
     const picker = document.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(picker, "files", { value: [new File(["0"], "slab.dxf")], configurable: true });
     picker.dispatchEvent(new Event("change"));
@@ -49,13 +49,27 @@ async function pickFile(adds: number) {
 }
 
 test("first it asks for a drawing; saying no suggests Desktop site", () => {
-    new PhoneStart(fakeApp(1), () => {});
+    new PhoneStart(fakeApp(1), () => {}).ask();
     expect(title()).toBe(I18n.translate("phone.start.title"));
     buttons()[0].click(); // No
     expect(title()).toBe(I18n.translate("phone.desktop.title"));
-    buttons()[0].click(); // Close: the editor is left as it is
+    buttons()[0].click(); // Close: the viewer behind the sheet stays
     expect(document.querySelector(".dw-sheet")).toBeNull();
     expect(document.querySelector(".dw-backdrop")).toBeNull();
+    // The viewer's "Open" button still has a file picker to use.
+    expect(document.querySelector("input[type=file]")).not.toBeNull();
+});
+
+test("a drawing can be opened again after the sheet was closed", async () => {
+    let opened = 0;
+    const start = new PhoneStart(fakeApp(3), () => opened++);
+    start.ask();
+    buttons()[0].click(); // No
+    buttons()[0].click(); // Close
+    let clicked = 0;
+    document.querySelector<HTMLInputElement>("input[type=file]")!.click = () => clicked++;
+    start.pickFile();
+    expect(clicked).toBe(1);
 });
 
 test("a drawing that opens closes the sheet and starts the viewer", async () => {

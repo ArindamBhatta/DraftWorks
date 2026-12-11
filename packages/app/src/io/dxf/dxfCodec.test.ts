@@ -124,8 +124,8 @@ describe("reading entities", () => {
     });
 
     test("an unknown entity type is reported rather than silently dropped", () => {
-        const drawing = readDxf(withEntities("0 HATCH | 8 0 | 0 LINE | 10 0 | 20 0 | 11 1 | 21 1"));
-        expect(drawing.unsupported).toContain("HATCH");
+        const drawing = readDxf(withEntities("0 WIPEOUT | 8 0 | 0 LINE | 10 0 | 20 0 | 11 1 | 21 1"));
+        expect(drawing.unsupported).toContain("WIPEOUT");
         expect(drawing.entities).toHaveLength(1);
     });
 

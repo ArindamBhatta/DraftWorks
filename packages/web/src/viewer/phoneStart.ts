@@ -20,7 +20,12 @@ export function isPhoneScreen(win: Window = window): boolean {
  *
  * - "Open drawing" - pick a DWG or DXF; it opens in the phone viewer (`onOpened`).
  * - "No" - a second sheet says to switch the browser to Desktop site to draw. Closing
- *   it leaves the full editor, as it is today.
+ *   it leaves the phone viewer, empty: without Desktop site a phone never gets the
+ *   editor's drawing tools, only pan and the measuring tools.
+ *
+ * The viewer is already up behind the sheet, so its Open chip calls `pickFile`. Inside
+ * CivilSite the same Open chip uses this too, without ever asking (`ask`): CivilSite
+ * gives the first drawing itself, and hears about another through `onOpened`/`onFailed`.
  */
 export class PhoneStart {
     private readonly backdrop = el("div", { className: "dw-backdrop" });
@@ -31,15 +36,26 @@ export class PhoneStart {
     constructor(
         readonly app: IApplication,
         readonly onOpened: () => void,
+        readonly onFailed?: (error: unknown) => void,
     ) {
         useViewerCss();
         this.picker.style.display = "none";
         this.picker.onchange = () => void this.open();
-        document.body.append(this.backdrop, this.sheet, this.picker);
+        document.body.append(this.picker);
+    }
+
+    /** Puts the sheet up, asking for a drawing. */
+    ask() {
         this.askForDrawing();
     }
 
+    /** Goes straight to the file picker, as the viewer's Open chip does. */
+    pickFile() {
+        this.picker.click();
+    }
+
     private show(title: I18nKeys, body: I18nKeys, error: I18nKeys | undefined, ...actions: HTMLElement[]) {
+        if (!this.sheet.isConnected) document.body.append(this.backdrop, this.sheet);
         this.sheet.replaceChildren(
             el("div", { className: "dw-title", textContent: I18n.translate(title) }),
             el("div", { className: "dw-body", textContent: I18n.translate(body) }),
@@ -78,7 +94,8 @@ export class PhoneStart {
             await openForMeasuring(this.app, file);
             this.close();
             this.onOpened();
-        } catch {
+        } catch (error) {
+            this.onFailed?.(error);
             this.askForDrawing("phone.start.failed");
         } finally {
             this.busy = false;
@@ -88,6 +105,5 @@ export class PhoneStart {
     private close() {
         this.backdrop.remove();
         this.sheet.remove();
-        this.picker.remove();
     }
 }

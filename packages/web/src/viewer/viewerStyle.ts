@@ -23,18 +23,19 @@ html.dw-viewer chili-uiview {
 /* Background: true white (reads best in sunlight) or true black. */
 html.dw-viewer[theme="light"] { --viewport-background-color: #ffffff; }
 html.dw-viewer[theme="dark"] { --viewport-background-color: #000000; }
-/* The drawing starts below the toolbar rather than under it. */
+/* The chips' height: the drawing ends above them, and bars and the panel sit on them. */
+html.dw-viewer { --dw-chips: calc(56px + env(safe-area-inset-bottom)); }
 html.dw-viewer chili3d-main-window {
-    top: calc(46px + env(safe-area-inset-top));
+    top: env(safe-area-inset-top);
     height: auto;
-    bottom: 0;
+    bottom: var(--dw-chips);
 }
 /* The editor colours every div and span by theme; these panels keep their own. */
-.dw-bar :is(div, span), .dw-panel :is(div, span), .dw-popup :is(div, span) {
+.dw-bar :is(div, span), .dw-panel :is(div, span), .dw-tools :is(div, span) {
     color: inherit;
 }
 
-.dw-bar, .dw-panel, .dw-start, .dw-popup {
+.dw-bar, .dw-panel {
     position: fixed;
     z-index: 1000;
     box-sizing: border-box;
@@ -65,14 +66,16 @@ html.dw-viewer chili3d-main-window {
 .dw-btn.dw-primary { background: #1565c0; border-color: #1565c0; }
 .dw-btn.dw-danger { color: #ff8a80; }
 
-.dw-toolbar {
-    top: 0;
+/* Measure · View · Area · Open, where a thumb reaches. */
+.dw-chips {
     left: 0;
     right: 0;
+    bottom: 0;
+    height: var(--dw-chips);
     display: flex;
-    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
 }
-.dw-toolbar .dw-btn { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 13px; }
+.dw-chips .dw-chip { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 15px; }
 
 .dw-bottom {
     left: 0;
@@ -84,6 +87,11 @@ html.dw-viewer chili3d-main-window {
     gap: 6px;
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
 }
+/* A result: over the chips, which stay usable. */
+.dw-bottom.dw-above {
+    bottom: var(--dw-chips);
+    padding-bottom: 8px;
+}
 .dw-bottom .dw-text {
     flex: 1 1 100%;
     font: 600 17px system-ui, sans-serif;
@@ -91,24 +99,13 @@ html.dw-viewer chili3d-main-window {
 .dw-bottom .dw-tip { flex: 1 1 100%; color: #b0b8c0; font-size: 14px; }
 .dw-bottom .dw-btn { flex: 1 1 0; }
 
-.dw-start {
-    left: 12px;
-    right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    min-height: 52px;
-    background: #1565c0;
-    border-color: #1565c0;
-    font: 700 16px system-ui, sans-serif;
-}
-
 .dw-panel {
     left: 0;
     right: 0;
-    bottom: 0;
-    max-height: 55vh;
+    bottom: var(--dw-chips);
+    max-height: 60vh;
     display: flex;
     flex-direction: column;
-    padding-bottom: env(safe-area-inset-bottom);
 }
 .dw-panel-head {
     display: flex;
@@ -126,7 +123,8 @@ html.dw-viewer chili3d-main-window {
     padding-left: 12px;
     border-bottom: 1px solid #2b3138;
 }
-.dw-row .dw-name { flex: 1; display: flex; align-items: center; gap: 8px; }
+.dw-row .dw-name { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dw-row .dw-sub { color: #b0b8c0; font-size: 12px; }
 .dw-row .dw-size { font-variant-numeric: tabular-nums; padding: 0 8px; }
 .dw-row .dw-x { min-width: 44px; padding: 0; }
 .dw-swatch { width: 12px; height: 12px; display: inline-block; }
@@ -135,16 +133,22 @@ html.dw-viewer chili3d-main-window {
 .dw-actions { display: flex; }
 .dw-actions .dw-btn { flex: 1 1 0; min-width: 0; }
 
-.dw-popup {
-    top: calc(46px + env(safe-area-inset-top));
-    left: 8px;
-    right: 8px;
-    max-height: 60vh;
-    overflow-y: auto;
+
+/* A dimension's value, on the drawing. */
+.dw-label {
+    padding: 2px 6px;
+    font: 700 13px system-ui, sans-serif;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+    border: 1px solid #ff9800;
+    white-space: nowrap;
+    pointer-events: none;
 }
+.dw-label span { color: inherit; }
 
 /* Landscape phone: one short row, so the bar does not hide the bottom of the drawing. */
 @media (orientation: landscape) and (max-height: 500px) {
+    html.dw-viewer { --dw-chips: calc(44px + env(safe-area-inset-bottom)); }
     .dw-bottom {
         flex-wrap: nowrap;
         padding-top: 4px;
@@ -195,6 +199,26 @@ html.dw-viewer chili3d-main-window {
 .dw-sheet .dw-error { color: #ff8a80; }
 .dw-sheet .dw-actions { gap: 8px; }
 .dw-sheet .dw-btn { min-height: 48px; font-size: 15px; }
+
+/* A chip's sheet: one big row per tool. */
+.dw-tools { gap: 6px; max-height: 80vh; overflow-y: auto; }
+.dw-tool {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 56px;
+    padding: 8px 14px;
+    text-align: left;
+    color: #fff;
+    background: #2b3138;
+    border: 1px solid #3a4048;
+    border-radius: 0;
+    cursor: pointer;
+}
+.dw-tool:active { background: #3a4048; }
+.dw-tool .dw-tool-name { font: 600 16px system-ui, sans-serif; }
+.dw-tool .dw-tool-hint { font: 13px system-ui, sans-serif; color: #b0b8c0; }
 `;
 
 /** Puts the viewer's styles on the page, once. */

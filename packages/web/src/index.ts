@@ -20,27 +20,44 @@ async function handleApplicationBuilt(app: IApplication) {
     const { plugins, fileUrl, host, mode } = parseStartupParams(window.location.search);
     const channel = civilSiteChannel(host);
     // mode=view / mode=pick: the phone viewer. With a host but no mode, the full
-    // editor - and no send button: only pick mode sends anything back.
-    const viewer = mode ? new Viewer(app, mode, channel) : undefined;
+    // editor - and no send button: only pick mode sends anything back. Its Open chip
+    // can pick another drawing from the phone; CivilSite hears about it as it does
+    // about the one it gave.
+    const send = (message: object) => channel?.postMessage(JSON.stringify(message));
+    const hostStart = mode
+        ? new PhoneStart(
+              app,
+              () => {
+                  send({ type: "opened" });
+                  viewer?.refresh();
+              },
+              (error) =>
+                  send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }),
+          )
+        : undefined;
+    const viewer = mode ? new Viewer(app, mode, channel, () => hostStart?.pickFile()) : undefined;
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);
     }
     // DraftWorks itself (no host) on a phone: people come to read and measure a
-    // drawing, so it opens in the phone viewer - from the link if there is one, else
-    // the engineer is asked for a file. The editor stays for anyone who says no.
+    // drawing, so a phone only ever gets the viewer - pan and the measuring tools,
+    // never the editor's drawing tools. The drawing comes from the link if there is
+    // one, else the engineer is asked for a file. Desktop site gives a wide viewport,
+    // which is not a phone screen, so that is the way to the full editor.
     if (!host && isPhoneScreen()) {
-        const openViewer = () => new Viewer(app, "view", undefined).refresh();
+        const viewer = new Viewer(app, "view", undefined, () => start.pickFile());
+        const start = new PhoneStart(app, () => viewer.refresh());
         if (fileUrl) {
             try {
                 await openForMeasuring(app, await fetchDrawing(fileUrl));
-                openViewer();
+                viewer.refresh();
                 return;
             } catch (error) {
                 Logger.error(error);
             }
         }
-        new PhoneStart(app, openViewer);
+        start.ask();
         return;
     }
     if (fileUrl) {

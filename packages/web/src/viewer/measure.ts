@@ -41,16 +41,42 @@ export function formatLength(mm: number): string {
     return `${(mm / 1000).toFixed(2)} m`;
 }
 
+/** The distance around a polygon, the closing edge included. */
+export function polygonPerimeter(points: readonly Point2[]): number {
+    let sum = 0;
+    for (let i = 0; i < points.length; i++) sum += distance(points[i], points[(i + 1) % points.length]);
+    return sum;
+}
+
+/** Along an open path: the sum of its segments. */
+export function pathLength(points: readonly Point2[]): number {
+    let sum = 0;
+    for (let i = 1; i < points.length; i++) sum += distance(points[i - 1], points[i]);
+    return sum;
+}
+
+/**
+ * `area` is added to the total and `opening` taken off it - AutoCAD AREA's Add and
+ * Subtract. The names are what CivilSite has always read, so they stay.
+ */
 export type PartKind = "area" | "opening" | "beam";
 
 /**
- * One thing the engineer added in pick mode. Sizes and points are in mm.
+ * How a part was picked: corners tapped one by one, a closed object (polyline, circle,
+ * region) tapped, or a hatch tapped. A hatch marks concrete already cast.
+ */
+export type PartSource = "corners" | "object" | "hatch";
+
+/**
+ * One thing the engineer added to the AREA total. Sizes and points are in mm.
  * An opening's area is its own size, kept positive: its kind says it is taken away.
  */
 export interface Part {
     kind: PartKind;
     name: string;
+    source?: PartSource;
     areaMm2?: number;
+    perimeterMm?: number;
     lengthMm?: number;
     points: [number, number][];
 }
@@ -70,13 +96,13 @@ export function totalLengthMm(parts: readonly Part[]): number {
 }
 
 /**
- * The next number for a kind: one more than the highest in use, so deleting
+ * The next number for a label: one more than the highest in use, so deleting
  * "Area 1" never gives a second "Area 2".
  */
-export function nextNumber(parts: readonly Part[], kind: PartKind, label: string): number {
+export function nextNumber(parts: readonly Part[], label: string): number {
     let highest = 0;
     for (const part of parts) {
-        if (part.kind !== kind || !part.name.startsWith(`${label} `)) continue;
+        if (!part.name.startsWith(`${label} `)) continue;
         const n = Number(part.name.slice(label.length + 1));
         if (Number.isInteger(n) && n > highest) highest = n;
     }
@@ -85,7 +111,8 @@ export function nextNumber(parts: readonly Part[], kind: PartKind, label: string
 
 /**
  * The one message "Use this area" sends. `areaMm2`, `lengthMm` and `count` mean what
- * they always did, so an older CivilSite still reads it; `parts` is new.
+ * they always did, so an older CivilSite still reads it. Each part carries its
+ * `source` too: a `hatch` part is concrete already cast.
  */
 export function pickMessage(parts: readonly Part[]) {
     return {
@@ -96,6 +123,7 @@ export function pickMessage(parts: readonly Part[]) {
         parts: parts.map((part) => ({
             ...part,
             ...(part.areaMm2 === undefined ? {} : { areaMm2: round(part.areaMm2) }),
+            ...(part.perimeterMm === undefined ? {} : { perimeterMm: round(part.perimeterMm) }),
             ...(part.lengthMm === undefined ? {} : { lengthMm: round(part.lengthMm) }),
             points: part.points.map(([x, y]) => [round(x), round(y)] as [number, number]),
         })),

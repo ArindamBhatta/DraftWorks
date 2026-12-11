@@ -8,18 +8,19 @@ import {
     ObjectSnapTypes,
     ObjectSnapTypeUtils,
     PubSub,
+    type ShapeMeshData,
     ShapeNode,
     UnitSetup,
     type XYZ,
 } from "@draftworks/core";
 import { beamOf, type HostChannel } from "../civilSite";
 import type { HostMode } from "../startupParams";
-import { button, el, swatch } from "./dom";
-import { formatArea, formatDistance } from "./measure";
-import { Overlay, OverlayColors } from "./overlay";
-import { PickPanel } from "./pickPanel";
-import { Tracer } from "./tracer";
-import { pickedDistanceMm, tracedAreaMm2 } from "./units";
+import { AreaPanel } from "./areaPanel";
+import { ChipBar, ToolSheet } from "./chips";
+import { button, el } from "./dom";
+import { MeasureTools } from "./measureTools";
+import type { Overlay } from "./overlay";
+import { Tracer, type TraceShape } from "./tracer";
 import { useViewerCss } from "./viewerStyle";
 
 /**
@@ -44,57 +45,82 @@ interface PanSwitch {
     panMode?: boolean;
 }
 
+/** What a tool asks `Viewer.trace` for. */
+export interface TraceRequest {
+    shape: TraceShape;
+    color: number;
+    tip: I18nKeys;
+    /** Any tap counts, snapped or not - see TracerOptions.free. */
+    free?: boolean;
+    preview?: (point: XYZ | undefined) => ShapeMeshData[];
+    /** The live value shown over the tip, e.g. the area so far. */
+    value?: (points: readonly XYZ[]) => string;
+    /** More buttons for the bar, before Cancel. */
+    extra?: (tracer: Tracer) => HTMLButtonElement[];
+}
+
+export interface Traced {
+    points: XYZ[];
+    /** Where the last tap was, in view pixels: what it was aimed at. */
+    screen?: { x: number; y: number };
+}
+
 /**
- * The phone viewer CivilSite opens with `mode=view` or `mode=pick`: the drawing fills
- * the screen, one finger pans, and a short toolbar holds the few things a site engineer
- * needs. Nothing it does is saved into the drawing.
+ * The phone viewer: DraftWorks opened on a phone, or by CivilSite with `mode=view` or
+ * `mode=pick`. The drawing fills the screen, one finger pans, and four chips along the
+ * bottom hold what a site engineer needs:
+ *
+ * - **Measure**: AutoCAD's dimensions - Linear, Aligned, Object, Radius - and a
+ *   polyline's length (see measureTools.ts).
+ * - **View**: Fit and Pan.
+ * - **Area**: AutoCAD's AREA, a running total of added and subtracted areas; in pick
+ *   mode it is sent to CivilSite (see areaPanel.ts).
+ * - **Open**: another drawing.
+ *
+ * Nothing it draws is saved into the drawing.
  */
 export class Viewer {
-    private busy = false;
-    private readonly toolButtons: HTMLButtonElement[] = [];
-    private readonly backgroundButton: HTMLButtonElement;
+    private busyDepth = 0;
+    private readonly chips: ChipBar;
+    private readonly sheet = new ToolSheet();
     private bottom: HTMLElement | undefined;
-    private popup: HTMLElement | undefined;
     private result: Overlay | undefined;
-    private readonly pick: PickPanel | undefined;
+    private readonly measure: MeasureTools;
+    readonly area: AreaPanel;
     private savedSnap: TouchSnap | undefined;
 
     constructor(
         readonly app: IApplication,
-        mode: HostMode,
+        readonly mode: HostMode,
         channel: HostChannel | undefined,
+        /** Picks another drawing: the Open chip. */
+        open?: () => void,
     ) {
         document.documentElement.classList.add("dw-viewer");
         useViewerCss();
 
-        this.backgroundButton = button("civilsite.background.white", this.toggleBackground);
-        const measureDistance = button("civilsite.distance", () => void this.measureDistance());
-        const measureArea = button("civilsite.area", () => void this.measureArea());
-        this.toolButtons.push(measureDistance, measureArea);
-        document.body.append(
-            el(
-                "div",
-                { className: "dw-bar dw-toolbar" },
-                button("civilsite.fit", this.fit),
-                button("civilsite.layers", this.toggleLayers),
-                this.backgroundButton,
-                measureDistance,
-                measureArea,
-            ),
-        );
-        this.showBackground();
+        this.measure = new MeasureTools(this);
+        this.area = new AreaPanel(this, mode === "pick", channel);
+        this.chips = new ChipBar([
+            { label: "phone.chip.measure", onTap: this.openMeasure },
+            { label: "phone.chip.view", onTap: this.openView },
+            { label: "phone.chip.area", onTap: this.toggleArea, primary: mode === "pick" },
+            ...(open ? [{ label: "phone.chip.open" as I18nKeys, onTap: open }] : []),
+        ]);
 
         PubSub.default.sub("activeViewChanged", this.applyNavigation);
         this.applyNavigation(app.activeView);
-        if (mode === "pick") this.pick = new PickPanel(this, channel);
     }
 
     /**
-     * Call after the drawing opens: it comes in a new view. That view was fitted before
+     * Call after a drawing opens: it comes in a new view. That view was fitted before
      * it knew its size (the resize is debounced), which on a tall phone screen leaves
-     * the sides cut off - so fit again once the size has settled.
+     * the sides cut off - so fit again once the size has settled. Whatever was measured
+     * belonged to the drawing before, so it goes.
      */
     refresh() {
+        this.clearResult();
+        this.area.reset();
         this.applyNavigation(this.app.activeView);
         setTimeout(this.fit, 250);
     }
@@ -102,6 +128,33 @@ export class Viewer {
     get view(): IView | undefined {
         return this.app.activeView;
     }
+
+    get busy() {
+        return this.busyDepth > 0;
+    }
+
+    // ------------------------------------------------------------ chips
+
+    private readonly openMeasure = () => {
+        this.area.expand(false);
+        this.sheet.open("phone.chip.measure", this.measure.tools());
+    };
+
+    private readonly openView = () => {
+        this.area.expand(false);
+        this.sheet.open("phone.chip.view", [
+            { label: "civilsite.fit", hint: "phone.view.fit.hint", run: this.fit },
+            { label: "phone.view.pan", hint: "phone.view.pan.hint", run: this.pan },
+        ]);
+    };
+
+    private readonly toggleArea = () => {
+        this.sheet.close();
+        this.clearResult();
+        this.area.expand(!this.area.expanded);
+    };
+
+    // ------------------------------------------------------------ navigation
 
     /**
      * One finger pans while nothing is running. While a tool runs, one finger picks and
@@ -114,15 +167,55 @@ export class Viewer {
         visual.defaultEventHandler.isEnabled = false;
     };
 
-    private setBusy(busy: boolean) {
-        if (busy === this.busy) return;
-        this.busy = busy;
-        if (busy) this.useTouchSnap();
-        else this.restoreSnap();
-        this.closePopup();
-        for (const b of this.toolButtons) b.disabled = busy;
+    private readonly fit = () => {
+        const view = this.view;
+        if (!view) return;
+        view.cameraController.fitContent();
+        view.update();
+    };
+
+    /** Panning is what one finger already does; this says so, until Done. */
+    private readonly pan = () => {
+        this.clearResult();
+        this.showBar(
+            I18n.translate("phone.tip.pan"),
+            "",
+            true,
+            button("phone.done", () => this.hideBar(), "dw-primary"),
+        );
+    };
+
+    // ------------------------------------------------------------ busy
+
+    /**
+     * Runs a tool: chips and the area panel step aside, taps pick rather than pan, and
+     * snapping is set for a finger. Nests, so a tool made of several traces stays busy
+     * between them.
+     */
+    async run<T>(tool: () => Promise<T>): Promise<T> {
+        this.begin();
+        try {
+            return await tool();
+        } finally {
+            this.end();
+        }
+    }
+
+    private begin() {
+        if (this.busyDepth++ > 0) return;
+        this.useTouchSnap();
+        this.sheet.close();
+        this.chips.setHidden(true);
+        this.area.setHidden(true);
         this.applyNavigation(this.view);
-        this.pick?.setHidden(busy);
+    }
+
+    private end() {
+        if (--this.busyDepth > 0) return;
+        this.restoreSnap();
+        this.chips.setHidden(false);
+        this.area.setHidden(false);
+        this.applyNavigation(this.view);
     }
 
     /** Swaps in TOUCH_SNAP, keeping the editor's own settings to put back. */
@@ -143,92 +236,17 @@ export class Viewer {
         this.savedSnap = undefined;
     }
 
-    private readonly fit = () => {
-        const view = this.view;
-        if (!view) return;
-        view.cameraController.fitContent();
-        view.update();
-    };
-
-    // ------------------------------------------------------------ background
-
-    private readonly toggleBackground = () => {
-        Config.instance.themeMode = this.isWhite() ? "dark" : "light";
-        this.showBackground();
-        this.view?.update();
-    };
-
-    private isWhite() {
-        return document.documentElement.getAttribute("theme") === "light";
-    }
-
-    private showBackground() {
-        const key: I18nKeys = this.isWhite() ? "civilsite.background.white" : "civilsite.background.black";
-        this.backgroundButton.textContent = I18n.translate(key);
-        this.backgroundButton.title = I18n.translate("civilsite.background");
-    }
-
-    // ------------------------------------------------------------ layers
-
-    private readonly toggleLayers = () => {
-        if (this.popup) {
-            this.closePopup();
-            return;
-        }
-        const manager = this.view?.document.modelManager;
-        if (!manager) return;
-        const list = el("div", { className: "dw-list" });
-        const render = () => {
-            list.replaceChildren();
-            manager.layers.forEach((layer) => {
-                const toggle = el("button", {
-                    type: "button",
-                    className: `dw-btn dw-x ${layer.visible ? "dw-on" : ""}`,
-                    textContent: layer.visible ? "✓" : "",
-                    title: I18n.translate("layer.toggleOn"),
-                    onclick: () => {
-                        layer.visible = !layer.visible;
-                        render();
-                    },
-                });
-                const color = `#${layer.color.toString(16).padStart(6, "0")}`;
-                list.append(
-                    el(
-                        "div",
-                        { className: "dw-row" },
-                        el("span", { className: "dw-name" }, swatch(color), layer.name),
-                        toggle,
-                    ),
-                );
-            });
-        };
-        render();
-        this.popup = el(
-            "div",
-            { className: "dw-popup" },
-            el(
-                "div",
-                { className: "dw-panel-head" },
-                el("span", { textContent: I18n.translate("civilsite.layers") }),
-                button("civilsite.close", () => this.closePopup()),
-            ),
-            list,
-        );
-        document.body.append(this.popup);
-    };
-
-    private closePopup() {
-        this.popup?.remove();
-        this.popup = undefined;
-    }
-
     // ------------------------------------------------------------ bottom bar
 
-    private showBar(text: string, tip: string, ...buttons: HTMLButtonElement[]) {
+    /**
+     * The bar over the chips: a tool's tip and buttons while it runs, or a result. A
+     * result (`aboveChips`) sits over the chips, which stay usable.
+     */
+    showBar(text: string, tip: string, aboveChips: boolean, ...buttons: HTMLButtonElement[]) {
         this.hideBar();
         this.bottom = el(
             "div",
-            { className: "dw-bar dw-bottom" },
+            { className: `dw-bar dw-bottom${aboveChips ? " dw-above" : ""}` },
             el("div", { className: "dw-text", textContent: text }),
             ...(tip ? [el("div", { className: "dw-tip", textContent: tip })] : []),
             ...buttons,
@@ -236,114 +254,118 @@ export class Viewer {
         document.body.append(this.bottom);
     }
 
-    private hideBar() {
+    hideBar() {
         this.bottom?.remove();
         this.bottom = undefined;
     }
 
-    private showResult(view: IView, points: XYZ[], closed: boolean, text: string) {
-        this.result = new Overlay(view.document);
-        this.result.show(points, closed, OverlayColors.measure);
+    /** Keeps a finished measurement on screen - its overlay and value - until Clear. */
+    showResult(overlay: Overlay, text: string) {
+        this.clearResult();
+        this.result = overlay;
         this.showBar(
             text,
             "",
+            true,
             button("civilsite.clear", () => this.clearResult()),
         );
     }
 
-    private clearResult() {
+    clearResult() {
         this.result?.clear();
         this.result = undefined;
         this.hideBar();
     }
 
-    // ------------------------------------------------------------ tools
+    // ------------------------------------------------------------ tracing
 
     /**
-     * Runs the corner tracer with the bottom bar showing the live value and Undo point /
-     * Close / Cancel. Returns the points, or undefined if cancelled.
+     * Runs the tracer with the bar showing the live value and Undo point / Close /
+     * Cancel. Returns the points, or undefined if cancelled.
      */
-    async trace(shape: "polygon" | "line", color: number): Promise<XYZ[] | undefined> {
+    async trace(request: TraceRequest): Promise<Traced | undefined> {
         const view = this.view;
-        if (!view || this.busy) return undefined;
+        if (!view) return undefined;
         this.clearResult();
-        this.setBusy(true);
-        const tracer: Tracer = new Tracer(view, {
-            shape,
-            color,
-            tip: shape === "polygon" ? "civilsite.tip.corners" : "civilsite.tip.point1",
-            onChange: () => render(),
-        });
-        const render = () => {
-            const n = tracer.points.length;
-            const undo = button("civilsite.undoPoint", () => tracer.undo());
-            undo.disabled = n === 0;
-            const cancel = button("civilsite.cancel", () => tracer.cancel(), "dw-danger");
-            if (shape === "line") {
-                const tip: I18nKeys = n === 0 ? "civilsite.tip.point1" : "civilsite.tip.point2";
-                this.showBar(I18n.translate(tip), "", undo, cancel);
-                return;
+        return this.run(async () => {
+            const { shape } = request;
+            const tracer: Tracer = new Tracer(view, {
+                shape,
+                color: request.color,
+                tip: request.tip,
+                free: request.free,
+                preview: request.preview,
+                onChange: () => render(),
+            });
+            const render = () => {
+                const n = tracer.points.length;
+                const buttons: HTMLButtonElement[] = [];
+                if (shape !== "point") {
+                    const undo = button("civilsite.undoPoint", () => tracer.undo());
+                    undo.disabled = n === 0;
+                    buttons.push(undo);
+                }
+                if (shape === "polygon" || shape === "path") {
+                    const close = button(
+                        shape === "polygon" ? "civilsite.close" : "phone.done",
+                        () => tracer.close(),
+                        "dw-primary",
+                    );
+                    close.disabled = !tracer.canClose;
+                    buttons.push(close);
+                }
+                buttons.push(...(request.extra?.(tracer) ?? []));
+                buttons.push(button("civilsite.cancel", () => tracer.cancel(), "dw-danger"));
+                const tip: I18nKeys =
+                    shape === "line"
+                        ? n === 0
+                            ? "civilsite.tip.point1"
+                            : "civilsite.tip.point2"
+                        : request.tip;
+                if (request.value) {
+                    this.showBar(request.value(tracer.points), I18n.translate(tip), false, ...buttons);
+                } else {
+                    this.showBar(I18n.translate(tip), "", false, ...buttons);
+                }
+            };
+            render();
+            try {
+                const points = await tracer.run();
+                return points ? { points, screen: tracer.screen } : undefined;
+            } finally {
+                this.hideBar();
             }
-            const close = button("civilsite.close", () => tracer.close(), "dw-primary");
-            close.disabled = !tracer.canClose;
-            const text =
-                n >= 3
-                    ? I18n.translate("civilsite.area{0}", formatArea(tracedAreaMm2(tracer.points)))
-                    : I18n.translate("civilsite.area{0}", "–");
-            this.showBar(text, I18n.translate("civilsite.tip.corners"), undo, close, cancel);
-        };
-        render();
-        try {
-            return await tracer.run();
-        } finally {
-            this.hideBar();
-            this.setBusy(false);
-        }
-    }
-
-    private async measureDistance() {
-        const points = await this.trace("line", OverlayColors.measure);
-        const view = this.view;
-        if (!view || points?.length !== 2) return;
-        const mm = pickedDistanceMm(points[0], points[1]);
-        this.showResult(view, points, false, I18n.translate("civilsite.distance{0}", formatDistance(mm)));
-    }
-
-    private async measureArea() {
-        const points = await this.trace("polygon", OverlayColors.measure);
-        const view = this.view;
-        if (!view || !points || points.length < 3) return;
-        const text = I18n.translate("civilsite.area{0}", formatArea(tracedAreaMm2(points)));
-        this.showResult(view, points, true, text);
+        });
     }
 
     /** Tap one line; its length and ends. Undefined if cancelled or not a line. */
     async pickBeam(): Promise<{ lengthMm: number; ends: [XYZ, XYZ] } | undefined> {
         const view = this.view;
-        if (!view || this.busy) return undefined;
+        if (!view) return undefined;
         this.clearResult();
-        this.setBusy(true);
-        const controller = new AsyncController();
-        this.showBar(
-            I18n.translate("civilsite.tip.beam"),
-            "",
-            button("civilsite.cancel", () => controller.cancel(), "dw-danger"),
-        );
-        try {
-            const nodes = await view.document.picker.pickNode("civilsite.tip.beam", controller, {
-                multi: false,
-                showControl: false,
-            });
-            view.document.selection.clearSelection();
-            if (controller.result?.status !== "success") return undefined;
-            const node = nodes.find((n): n is ShapeNode => n instanceof ShapeNode && n.shape.isOk);
-            const beam = node && beamOf(node.shape.value, UnitSetup.millimetresPerUnit());
-            if (!beam) PubSub.default.pub("showToast", "toast.civilsite.notALine");
-            return beam;
-        } finally {
-            controller.dispose();
-            this.hideBar();
-            this.setBusy(false);
-        }
+        return this.run(async () => {
+            const controller = new AsyncController();
+            this.showBar(
+                I18n.translate("civilsite.tip.beam"),
+                "",
+                false,
+                button("civilsite.cancel", () => controller.cancel(), "dw-danger"),
+            );
+            try {
+                const nodes = await view.document.picker.pickNode("civilsite.tip.beam", controller, {
+                    multi: false,
+                    showControl: false,
+                });
+                view.document.selection.clearSelection();
+                if (controller.result?.status !== "success") return undefined;
+                const node = nodes.find((n): n is ShapeNode => n instanceof ShapeNode && n.shape.isOk);
+                const beam = node && beamOf(node.shape.value, UnitSetup.millimetresPerUnit());
+                if (!beam) PubSub.default.pub("showToast", "toast.civilsite.notALine");
+                return beam;
+            } finally {
+                controller.dispose();
+                this.hideBar();
+            }
+        });
     }
 }

@@ -17,18 +17,34 @@ import { Overlay, outlineMesh } from "./overlay";
 /** A tap this close (screen px) to the first corner closes the shape. */
 const CLOSE_PX = 24;
 
+/**
+ * - `polygon`: corners until closed.
+ * - `path`: points along an open path until Done.
+ * - `line`: two points, for a distance.
+ * - `point`: one tap - to pick an object, or to place a dimension line.
+ */
+export type TraceShape = "polygon" | "path" | "line" | "point";
+
 export interface TracerOptions {
-    /** `polygon`: corners until closed. `line`: two points, for a distance. */
-    shape: "polygon" | "line";
+    shape: TraceShape;
     color: number;
     tip: I18nKeys;
+    /**
+     * Any tap counts, not only one that snaps to a line end or crossing: for placing a
+     * dimension line, or tapping inside a room. It still snaps when there is a corner.
+     */
+    free?: boolean;
+    /** Replaces the rubber band: what to draw while the finger moves. */
+    preview?: (point: XYZ | undefined) => ShapeMeshData[];
     /** Called after every added or removed point. */
     onChange?: (points: readonly XYZ[]) => void;
 }
 
 /**
  * Tap points one by one. Each tap snaps to a line end, a crossing or a corner through
- * the same PointStep the drawing commands use; a tap that snaps to nothing is refused. Nothing is added to the drawing: the
+ * the same PointStep the drawing commands use; a tap that snaps to nothing is refused,
+ * unless the tool is `free` (placing a dimension line, tapping inside a room). Nothing is
+ * added to the drawing: the
  * outline is an overlay, cleared when the tracer ends - the caller draws the result.
  *
  * While it runs, one finger places points and two fingers move the view. A gesture
@@ -42,6 +58,8 @@ export class Tracer {
     private request: "undo" | "close" | "cancel" | undefined;
     private readonly pointers = new Set<number>();
     private multiTouch = false;
+    /** Where the finger (or mouse) last was, in view pixels: what a tap was aimed at. */
+    screen: { x: number; y: number } | undefined;
 
     constructor(
         readonly view: IView,
@@ -51,7 +69,9 @@ export class Tracer {
         this.magnifier = new Magnifier(view);
     }
 
+    /** Close a polygon (3 corners or more), or finish a path (2 points or more). */
     get canClose() {
+        if (this.options.shape === "path") return this.points.length >= 2;
         return this.options.shape === "polygon" && this.points.length >= 3;
     }
 
@@ -97,7 +117,8 @@ export class Tracer {
     }
 
     private async loop(): Promise<XYZ[] | undefined> {
-        const wanted = this.options.shape === "line" ? 2 : Number.POSITIVE_INFINITY;
+        const shape = this.options.shape;
+        const wanted = shape === "line" ? 2 : shape === "point" ? 1 : Number.POSITIVE_INFINITY;
         while (true) {
             this.request = undefined;
             this.multiTouch = this.pointers.size > 1;
@@ -121,13 +142,13 @@ export class Tracer {
             // Only a point on the drawing counts. A tap that caught no line end or
             // crossing would put a corner wherever the fingertip happened to be, and the
             // area would be quietly wrong.
-            if (result.shapes.length === 0) {
+            if (result.shapes.length === 0 && !this.options.free) {
                 PubSub.default.pub("showToast", "toast.civilsite.noCorner");
                 continue;
             }
 
             const point = result.point;
-            if (this.canClose && this.nearFirst(point)) return [...this.points];
+            if (shape === "polygon" && this.canClose && this.nearFirst(point)) return [...this.points];
             this.points.push(point);
             this.changed();
             if (this.points.length >= wanted) return [...this.points];
@@ -156,6 +177,7 @@ export class Tracer {
     /** The rubber band: last corner to the finger, and on to the first corner. */
     private preview(point: XYZ | undefined): ShapeMeshData[] {
         this.magnifier.snap = point;
+        if (this.options.preview) return this.options.preview(point);
         if (!point || this.points.length === 0) return [];
         const color = this.options.color;
         const meshes: ShapeMeshData[] = [outlineMesh([this.points.at(-1)!, point], false, color, "dash", 2)];
@@ -165,7 +187,13 @@ export class Tracer {
         return meshes;
     }
 
+    private aim(event: PointerEvent) {
+        const rect = this.view.dom?.getBoundingClientRect();
+        if (rect) this.screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+
     private readonly onDown = (event: PointerEvent) => {
+        this.aim(event);
         if (event.pointerType === "mouse") return;
         this.pointers.add(event.pointerId);
         if (this.pointers.size > 1) {
@@ -177,7 +205,9 @@ export class Tracer {
     };
 
     private readonly onMove = (event: PointerEvent) => {
+        if (event.pointerType === "mouse") this.aim(event);
         if (!this.pointers.has(event.pointerId) || this.pointers.size > 1) return;
+        this.aim(event);
         this.magnifier.finger = { x: event.clientX, y: event.clientY };
     };
 

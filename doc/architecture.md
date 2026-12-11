@@ -146,12 +146,23 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
   `loading.ts` is the loading screen, `startupParams.ts` parses `?plugin=`/`?url=`/
   `?model=`/`?host=`/`?mode=` query params. `civilSite.ts` is the CivilSite (Android
   WebView) bridge: `?host=civilsite&url=…` opens the full editor, and `&mode=view` /
-  `&mode=pick` open the phone viewer in `viewer/` instead - one-finger pan, measure
-  distance and area by tapping corners, and in pick mode the pour area list that is
-  sent back through the `CivilSite` channel. Nothing the viewer draws is saved.
-  DraftWorks itself opened on a phone (`viewer/phoneStart.ts`) asks for a drawing and
-  opens it in the same viewer; saying no suggests the browser's Desktop site, which
-  gives the full editor.
+  `&mode=pick` open the phone viewer in `viewer/` instead. One finger pans, and four
+  chips along the bottom (`chips.ts`) each open a sheet of tools:
+  - **Measure** (`measureTools.ts`): AutoCAD's Linear, Aligned, Object and Radius
+    dimensions, laid out by `buildDimensionGeometry` but drawn as an overlay, and a
+    polyline's length (tap it, or tap points along a wall).
+  - **View**: Fit and Pan.
+  - **Area** (`areaPanel.ts`): AutoCAD's AREA as a running total. Parts are added or
+    subtracted by Corners, by Object (tap inside a closed shape: the smallest one
+    around the tap, from `objects.ts`) or by Hatch (concrete already cast). In pick
+    mode the total, with beams, is sent back through the `CivilSite` channel.
+  - **Open**: another drawing.
+
+  Nothing the viewer draws is saved. DraftWorks itself opened on a phone
+  (`viewer/phoneStart.ts`) only ever shows that viewer, never the editor's drawing
+  tools: it asks for a drawing, and saying no leaves the empty viewer (the Open chip
+  picks a drawing later). The full editor needs the browser's Desktop site, whose
+  wide viewport is not a phone screen.
 
 ### `plugins/`
 
