@@ -20,12 +20,13 @@ import {
  * - `{ "type": "opened" }` - the drawing is on screen. Sent again when the engineer
  *   opens another drawing from the phone with the Open chip.
  * - `{ "type": "failed", "reason": string }` - it could not be opened; the app shows an error.
- * - `{ "type": "pick", "areaMm2", "lengthMm", "count", "parts" }` - sent from pick mode
+ * - `{ "type": "pick", "areaMm2", "lengthMm", "count", "parts", "texts" }` - sent from pick mode
  *   by "Use this area": the net area (areas minus openings), the summed beam length, how
  *   many parts were added, and each part with its own size and its points in mm. A
  *   part's `source` says how it was picked (`corners`, `object`, or `hatch` - concrete
  *   already cast), and closed parts carry `perimeterMm`. See viewer/measure.ts,
- *   pickMessage.
+ *   pickMessage. `texts` are the drawing's own words inside the picked areas and beside
+ *   the beams ("S1 150 THK", "B1 230X450"), so the app can read sizes.
  */
 export interface HostChannel {
     postMessage(message: string): void;
