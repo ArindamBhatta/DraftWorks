@@ -11,6 +11,7 @@ import {
     pointsToMm,
     polygonArea,
     polygonPerimeter,
+    textsInPick,
 } from "./measure";
 import { firstChain, insideSegments, nearSegments, smallestAround } from "./objects";
 import { pickedDistanceMm, tracedAreaMm2 } from "./units";
@@ -191,6 +192,52 @@ test("the pick message nets openings off the areas and sums the beams", () => {
     });
     // What the old CivilSite reads is still there, under the same names.
     expect(JSON.parse(JSON.stringify(message))).toMatchObject({ areaMm2: 21.75e6, lengthMm: 6000, count: 3 });
+});
+
+test("the pick takes the texts inside its slab and beside its beams", () => {
+    const parts: Part[] = [
+        {
+            kind: "area",
+            name: "Area 1",
+            points: [
+                [0, 0],
+                [6000, 0],
+                [6000, 4000],
+                [0, 4000],
+            ],
+        },
+        {
+            kind: "opening",
+            name: "Opening 1",
+            points: [
+                [4000, 1000],
+                [5000, 1000],
+                [5000, 2000],
+                [4000, 2000],
+            ],
+        },
+        {
+            kind: "beam",
+            name: "Beam 1",
+            points: [
+                [0, 0],
+                [6000, 0],
+            ],
+        },
+    ];
+    const text = (content: string, x: number, y: number) => ({ content, point: [x, y] as const });
+    const texts = [
+        text("S1\n150 THK", 2000, 2000),
+        text("B1 230X450", 3000, -300),
+        text("B1 230X450", 1000, 200),
+        text("LIFT", 4500, 1500),
+        text("S2 125 THK", 9000, 2000),
+        text("N".repeat(101), 1000, 1000),
+        text("  ", 1000, 1000),
+    ];
+    expect(textsInPick(texts, parts)).toEqual(["S1 150 THK", "B1 230X450"]);
+    expect(pickMessage(parts, texts).texts).toEqual(["S1 150 THK", "B1 230X450"]);
+    expect(pickMessage(parts).texts).toEqual([]);
 });
 
 test("a hatch part says where it came from, and its perimeter goes along", () => {

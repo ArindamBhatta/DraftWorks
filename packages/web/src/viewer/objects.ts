@@ -12,6 +12,7 @@ import {
     NodeUtils,
     ShapeNode,
     ShapeTypes,
+    TextAnnotation,
     UnitSetup,
     type VisualShapeData,
     worldUnitsPerPixel,
@@ -129,6 +130,17 @@ export function visibleShapes(document: IDocument): ShapeNode[] {
             n.parentVisible &&
             !hiddenLayers.has(n.layerId) &&
             n.shape.isOk,
+    );
+}
+
+/** Every visible text on the drawing, through folders and imported blocks. */
+export function visibleTexts(document: IDocument): TextAnnotation[] {
+    const nodes: INode[] = [];
+    NodeUtils.nodeOrChildrenAppendToNodes(nodes, document.modelManager.rootNode);
+    const hiddenLayers = new Set(document.modelManager.layers.filter((l) => !l.visible).map((l) => l.id));
+    return nodes.filter(
+        (n): n is TextAnnotation =>
+            n instanceof TextAnnotation && n.visible && n.parentVisible && !hiddenLayers.has(n.layerId),
     );
 }
 

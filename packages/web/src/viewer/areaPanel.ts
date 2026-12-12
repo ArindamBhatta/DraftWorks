@@ -13,7 +13,7 @@ import {
     polygonPerimeter,
     totalLengthMm,
 } from "./measure";
-import { firstChain, regionAt } from "./objects";
+import { firstChain, regionAt, visibleTexts } from "./objects";
 import { Overlay, OverlayColors } from "./overlay";
 import { tracedAreaMm2 } from "./units";
 import type { Viewer } from "./viewer";
@@ -292,13 +292,24 @@ export class AreaPanel {
         }
     }
 
+    /** The drawing's texts and where they are, so the pick can take its own. */
+    private drawingTexts() {
+        const document = this.viewer.view?.document;
+        if (!document) return [];
+        const mm = UnitSetup.millimetresPerUnit();
+        return visibleTexts(document).map((text) => ({
+            content: text.content,
+            point: [text.position.x * mm, text.position.y * mm] as const,
+        }));
+    }
+
     private readonly send = () => {
         const parts = this.entries.map((e) => e.part);
         if (parts.length === 0) {
             PubSub.default.pub("showToast", "toast.civilsite.nothingPicked");
             return;
         }
-        const message = JSON.stringify(pickMessage(parts));
+        const message = JSON.stringify(pickMessage(parts, this.drawingTexts()));
         if (this.channel) this.channel.postMessage(message);
         else Logger.info(`pick (no CivilSite channel): ${message}`);
         PubSub.default.pub("showToast", "toast.civilsite.sent");

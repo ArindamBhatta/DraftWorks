@@ -109,17 +109,75 @@ export function nextNumber(parts: readonly Part[], label: string): number {
     return highest + 1;
 }
 
+/** A text written on the drawing: what it says and where it starts, in mm. */
+export interface DrawingText {
+    content: string;
+    point: Point2;
+}
+
+/** A beam's size is written beside its line, not on it: this far still counts. */
+const BEAM_TEXT_REACH_MM = 1000;
+
+/** What CivilSite reads at most. */
+const MAX_TEXTS = 50;
+const MAX_TEXT_LENGTH = 100;
+
+function insidePolygon(points: readonly Point2[], [x, y]: Point2): boolean {
+    let inside = false;
+    for (let i = 0; i < points.length; i++) {
+        const [ax, ay] = points[i];
+        const [bx, by] = points[(i + 1) % points.length];
+        if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    return inside;
+}
+
+function distanceToSegment(a: Point2, b: Point2, p: Point2): number {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const length2 = dx * dx + dy * dy;
+    const t =
+        length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2));
+    return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+}
+
+/**
+ * The texts that belong to the pick, such as "S1 150 THK" or "B1 230X450": those inside
+ * an area (but not inside an opening) and those beside a beam. Each text once, on one
+ * line; long notes are left out.
+ */
+export function textsInPick(texts: readonly DrawingText[], parts: readonly Part[]): string[] {
+    const belongs = (point: Point2) =>
+        parts.some(
+            (part) =>
+                part.kind === "beam" &&
+                part.points.length > 1 &&
+                distanceToSegment(part.points[0], part.points[part.points.length - 1], point) <=
+                    BEAM_TEXT_REACH_MM,
+        ) ||
+        (parts.some((part) => part.kind === "area" && insidePolygon(part.points, point)) &&
+            !parts.some((part) => part.kind === "opening" && insidePolygon(part.points, point)));
+
+    const found = new Set<string>();
+    for (const { content, point } of texts) {
+        const line = content.replace(/\s+/g, " ").trim();
+        if (line && line.length <= MAX_TEXT_LENGTH && belongs(point)) found.add(line);
+    }
+    return [...found].slice(0, MAX_TEXTS);
+}
+
 /**
  * The one message "Use this area" sends. `areaMm2`, `lengthMm` and `count` mean what
  * they always did, so an older CivilSite still reads it. Each part carries its
  * `source` too: a `hatch` part is concrete already cast.
  */
-export function pickMessage(parts: readonly Part[]) {
+export function pickMessage(parts: readonly Part[], texts: readonly DrawingText[] = []) {
     return {
         type: "pick" as const,
         areaMm2: round(netAreaMm2(parts)),
         lengthMm: round(totalLengthMm(parts)),
         count: parts.length,
+        texts: textsInPick(texts, parts),
         parts: parts.map((part) => ({
             ...part,
             ...(part.areaMm2 === undefined ? {} : { areaMm2: round(part.areaMm2) }),
