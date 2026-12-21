@@ -106,6 +106,48 @@ async function fixLibreDwgMTextCodes() {
     console.log(`Corrected libredwg MTEXT DXF codes`);
 }
 
+/**
+ * Stops LibreDWG truncating object handles to 16 bits.
+ *
+ * 0.13.3's `bit_read_H` masks every handle in a pre-R2018 drawing with 0xFFFF, under a
+ * comment saying it caps them at 32 bits. Any drawing whose handles go past 65535 - which
+ * a working drawing reaches through ordinary editing - then has unrelated objects sharing
+ * a handle, so blocks resolve to dimensions and layers to lines. The DXF writer gives up
+ * at the first block that makes no sense, before it reaches the ENTITIES section, and the
+ * drawing arrives empty.
+ *
+ * The length check above it has a second fault that only shows up here: it measures a
+ * pointer to decide that a handle fits in 8 bytes, and a pointer is 4 bytes in wasm32.
+ *
+ * Upstream has corrected both since 0.13.3; this is that fix. Drop it once
+ * LIBREDWG_VERSION moves to a release whose `bit_read_H` has neither.
+ */
+async function fixLibreDwgHandleWidth() {
+    const file = path.resolve(LIBREDWG_DIR, "src/bits.c");
+    const contents = fs.readFileSync(file, "utf8");
+
+    const start = contents.indexOf("\nbit_read_H (");
+    const end = contents.indexOf("\n}\n", start);
+    const original = start < 0 || end < 0 ? "" : contents.slice(start, end);
+
+    const patched = original
+        .replaceAll("sizeof (BITCODE_RC *)", "sizeof (u.c)")
+        .replace(/handle->value = htole64 \(u\.v\);\n.*R_2018.*\n.*0xFFFF;.*/, "handle->value = u.v;");
+
+    // Checked on the result rather than on what was replaced, because setup re-runs over
+    // a checkout that is already patched.
+    if (!patched.includes("handle->value = u.v;") || !patched.includes("sizeof (u.c)")) {
+        throw new Error(
+            `libredwg ${LIBREDWG_VERSION}: bit_read_H in src/bits.c is not as expected. ` +
+                `Check whether this patch is still needed before removing it.`,
+        );
+    }
+
+    fs.writeFileSync(file, contents.slice(0, start) + patched + contents.slice(end), "utf8");
+
+    console.log(`Corrected libredwg handle width`);
+}
+
 const libs = [
     {
         name: "emscripten",
@@ -132,7 +174,7 @@ const libs = [
         url: "https://github.com/LibreDWG/libredwg.git",
         tag: "0.13.3",
         dir: LIBREDWG_DIR,
-        actions: [pinLibreDwgVersion, fixLibreDwgMTextCodes],
+        actions: [pinLibreDwgVersion, fixLibreDwgMTextCodes, fixLibreDwgHandleWidth],
         commands: [],
     },
 ];

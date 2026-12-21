@@ -18,7 +18,10 @@
  *     or text comes back sized 0.
  *
  * Each of those was a real failure, each looked like a success from the writer's side, and
- * only the round trip catches them. The DWG import direction is covered separately by
+ * only the round trip catches them. Handles past FFFF are checked here for the same
+ * reason: LibreDWG used to truncate them on reading, which emptied large drawings.
+ *
+ * The DWG import direction is covered separately by
  * cpp/dwg/verify.mjs, which needs LibreDWG's corpus; this one needs no fixtures, because
  * the drawing it exports is built here.
  */
@@ -182,5 +185,27 @@ describe("DWG export", () => {
         expect(Number(mtext.tags.get(41))).toBeCloseTo(400);
         expect(Number(mtext.tags.get(11))).toBeCloseTo(0);
         expect(Number(mtext.tags.get(21))).toBeCloseTo(1);
+    });
+
+    test("keeps objects apart when their handles pass FFFF", async () => {
+        // The polyline's handle is the line's plus 10000 hex, so the two are the same handle
+        // to anything that only keeps the low 16 bits. A production drawing gets here by
+        // having been edited for long enough. It has to be the last entity that moves: an
+        // R2000 file lists its entities in handle order.
+        const dxf = sampleDxf();
+        const handleOf = (type: string) => new RegExp(`(\\n *0\\r?\\n${type}\\r?\\n *5\\r?\\n)([0-9A-F]+)`);
+        const line = dxf.match(handleOf("LINE"))![2];
+        const large = (Number.parseInt(line, 16) + 0x10000).toString(16).toUpperCase();
+        const crowded = dxf
+            .replace(handleOf("LWPOLYLINE"), (_, head) => `${head}${large}`)
+            .replace(/(\$HANDSEED\r?\n *5\r?\n)[0-9A-F]+/, (_, name) => `${name}20000`);
+        expect(crowded).not.toBe(dxf);
+
+        const dwg = await dxfToDwg(crowded, { wasmBinary });
+        const entities = entitiesOf(await dwgToDxf(dwg, { wasmBinary }));
+        const handle = (type: string) => entities.find((entity) => entity.type === type)?.tags.get(5);
+        expect(handle("LWPOLYLINE")).toBe(large);
+        expect(handle("LINE")).toBe(line);
+        expect(entities).toHaveLength(7);
     });
 });
