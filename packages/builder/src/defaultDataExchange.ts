@@ -85,12 +85,15 @@ export class DefaultDataExchange implements IDataExchange {
         document.modelManager.addNode(result.node);
         document.visual.update();
 
-        if (result.unsupported.length > 0) {
-            PubSub.default.pub(
-                "showToast",
-                "toast.import.skippedEntities:{0}",
-                result.unsupported.join(", "),
-            );
+        // One message for both, because a second toast replaces the first.
+        const skipped = result.unsupported.join(", ");
+        const newUnit = result.newUnits && `${result.newUnits.type} (${result.newUnits.baseUnit})`;
+        if (newUnit && skipped) {
+            PubSub.default.pub("showToast", "toast.import.unitChangedAndSkipped:{0}{1}", newUnit, skipped);
+        } else if (newUnit) {
+            PubSub.default.pub("showToast", "toast.import.unitChanged:{0}", newUnit);
+        } else if (skipped) {
+            PubSub.default.pub("showToast", "toast.import.skippedEntities:{0}", skipped);
         }
     }
 

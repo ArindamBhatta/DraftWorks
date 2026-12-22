@@ -3,7 +3,15 @@
 // Architectural and decimal places under Decimal, so a type change has to rebuild the
 // list rather than carry a number across into a format where it is nonsense.
 
-import { type DialogButton, type I18nKeys, PubSub, UnitSetup } from "@draftworks/core";
+import {
+    DEFAULT_DIMENSION_SETTINGS,
+    type DialogButton,
+    DimensionSetup,
+    type I18nKeys,
+    ObjectStorage,
+    PubSub,
+    UnitSetup,
+} from "@draftworks/core";
 import { expect, test } from "@rstest/core";
 import { promptUnitSetup } from "./unitSetupCommand";
 
@@ -163,6 +171,59 @@ test("Confirm applies every panel, not just the type", async () => {
     await dialog.closed;
 
     expect(UnitSetup.settings).toEqual({ type: "fractional", precision: 8, baseUnit: "m" });
+});
+
+/** Starts the style table at 1/16" in Standard and 1/8" in a second style. */
+function resetStyles() {
+    ObjectStorage.default.setValue("dimensionStyles", {
+        current: "Standard",
+        styles: [
+            { ...DEFAULT_DIMENSION_SETTINGS, precision: 16 },
+            { ...DEFAULT_DIMENSION_SETTINGS, name: "Eighths", precision: 8 },
+        ],
+    });
+    DimensionSetup.restore();
+}
+
+test("Confirm carries every dimension style's precision into the new type", async () => {
+    UnitSetup.configure({ type: "architectural", precision: 16, baseUnit: "in" });
+    resetStyles();
+    const dialog = openDialog();
+
+    choose(dialog.typeSelect, "Decimal");
+    choose(dialog.insertionSelect, "Millimeters");
+    click(dialog, "common.confirm");
+    await dialog.closed;
+
+    // 1/16" and 1/8" are four and three places, not the 8 decimals 8 would mean as is.
+    expect(DimensionSetup.style("Standard")?.precision).toBe(4);
+    expect(DimensionSetup.style("Eighths")?.precision).toBe(3);
+    expect(DimensionSetup.formatLength(800)).toBe("800.0000");
+});
+
+test("Confirm without a change of format leaves the dimension styles alone", async () => {
+    UnitSetup.configure({ type: "architectural", precision: 16, baseUnit: "in" });
+    resetStyles();
+    const dialog = openDialog();
+
+    choose(dialog.typeSelect, "Fractional");
+    click(dialog, "common.confirm");
+    await dialog.closed;
+
+    expect(DimensionSetup.style("Standard")?.precision).toBe(16);
+    expect(DimensionSetup.style("Eighths")?.precision).toBe(8);
+});
+
+test("Cancel leaves the dimension styles alone", async () => {
+    UnitSetup.configure({ type: "architectural", precision: 16, baseUnit: "in" });
+    resetStyles();
+    const dialog = openDialog();
+
+    choose(dialog.typeSelect, "Decimal");
+    click(dialog, "common.cancel");
+    await dialog.closed;
+
+    expect(DimensionSetup.style("Standard")?.precision).toBe(16);
 });
 
 test("Cancel leaves the drawing on its current settings", async () => {

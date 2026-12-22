@@ -30,7 +30,7 @@ import {
     formatDimensionLabel,
     type MeasurementKind,
 } from "./dimensionText";
-import { UnitSetup } from "./unitSetup";
+import { UnitSetup, type UnitType } from "./unitSetup";
 
 /** Decimals used for quantities a fraction denominator cannot express - see decimalPlaces. */
 const DEFAULT_DECIMALS = 2;
@@ -312,6 +312,45 @@ export class DimensionSetup {
         DimensionSetup._styles.set(usable.toLowerCase(), { ...parent, name: usable });
         DimensionSetup.save();
         return usable;
+    }
+
+    /**
+     * Adds the styles an imported drawing brings, and returns the names that were added.
+     *
+     * A name the table already holds is left as it is, and a name it could not hold is
+     * dropped. Settings a style does not state come from the current style, as in
+     * `createStyle`; unlike calling that in a loop, this saves the table once.
+     */
+    static addStyles(styles: readonly (Partial<DimensionSettings> & { name: string })[]): string[] {
+        const parent = DimensionSetup.styleFor(DimensionSetup._current);
+        const added: string[] = [];
+        for (const style of styles) {
+            if (validateStyleName(style.name, DimensionSetup.styleNames) !== undefined) continue;
+            const validated = validateDimensionSettings(style, parent);
+            DimensionSetup._styles.set(validated.name.toLowerCase(), validated);
+            added.push(validated.name);
+        }
+        if (added.length > 0) DimensionSetup.save();
+        return added;
+    }
+
+    /**
+     * Rewrites every style's precision for a change of unit type - see
+     * `UnitSetup.convertPrecision`. Without it, a style left at 1/16" would write its
+     * lengths to eight decimal places once the drawing went decimal.
+     */
+    static convertPrecision(from: UnitType, to: UnitType): void {
+        if (UnitSetup.usesFractionalPrecision(from) === UnitSetup.usesFractionalPrecision(to)) return;
+
+        for (const [key, style] of DimensionSetup._styles) {
+            const precision = UnitSetup.convertPrecision(style.precision, from, to);
+            DimensionSetup._styles.set(key, { ...style, precision });
+        }
+        const override = DimensionSetup._override;
+        if (override?.precision !== undefined) {
+            override.precision = UnitSetup.convertPrecision(override.precision, from, to);
+        }
+        DimensionSetup.save();
     }
 
     /**

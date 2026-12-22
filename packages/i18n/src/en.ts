@@ -420,6 +420,9 @@ export default {
         "error.import.dwgUnreadable:{0}": "{0} could not be read; the DWG may be damaged",
         "error.import.emptyDxf:{0}": "{0} contained nothing that could be imported",
         "toast.import.skippedEntities:{0}": "Imported. These entity types were skipped: {0}",
+        "toast.import.unitChanged:{0}": "Imported. Units changed to {0} to match the file",
+        "toast.import.unitChangedAndSkipped:{0}{1}":
+            "Imported. Units changed to {0} to match the file. These entity types were skipped: {1}",
         "toast.export.skippedNodes:{0}": "{0} selected object(s) had nothing DXF could carry",
         "error.input.cannotInputANumber": "Overlap with reference point, 1 number cannot be entered",
         "error.offset.invalidDistance": "Enter an offset distance, or T for Through",

@@ -21,6 +21,8 @@ export interface UnitSettings {
 /** Fraction denominators AutoCAD offers for architectural/fractional lengths. */
 const FRACTION_DENOMINATORS = [1, 2, 4, 8, 16, 32, 64, 128] as const;
 const MAX_DECIMAL_PLACES = 8;
+/** log2 of the finest denominator, 128. */
+const MAX_FRACTION_EXPONENT = 7;
 
 const DEFAULT_PRECISION: Record<UnitType, number> = {
     architectural: 16, // 1/16"
@@ -119,6 +121,26 @@ export class UnitSetup {
     /** True when the type's precision is a fraction denominator rather than decimal places. */
     static usesFractionalPrecision(type: UnitType): boolean {
         return type === "architectural" || type === "fractional";
+    }
+
+    /**
+     * The same precision under another type. AutoCAD keeps one number for both scales
+     * (LUPREC, DIMDEC) and reads it as decimal places or as a power of two, so 1/16" and
+     * four decimal places are one setting; this maps between them the same way. A
+     * precision is not checked against the new type alone, because 1/8" (8) is also a
+     * valid, and wrong, eight decimal places.
+     */
+    static convertPrecision(precision: number, from: UnitType, to: UnitType): number {
+        const fromFraction = UnitSetup.usesFractionalPrecision(from);
+        const toFraction = UnitSetup.usesFractionalPrecision(to);
+        if (fromFraction === toFraction) return UnitSetup.clampPrecision(to, precision);
+
+        if (fromFraction) {
+            const places = Math.round(Math.log2(Math.max(1, precision)));
+            return UnitSetup.clampPrecision(to, places);
+        }
+        const exponent = Math.min(MAX_FRACTION_EXPONENT, Math.max(0, Math.round(precision)));
+        return UnitSetup.clampPrecision(to, 2 ** exponent);
     }
 
     static defaultPrecision(type: UnitType): number {

@@ -33,6 +33,7 @@ import { LineNode } from "../../bodys/line";
 import { PointNode } from "../../bodys/point";
 import { PolygonNode } from "../../bodys/polygon";
 import { WireNode } from "../../bodys/wire";
+import { importDimensionStyles } from "./dxfDimStyles";
 import { bulgeArc, sampleCount, sampleSpline } from "./dxfGeometry";
 import {
     DXF_TO_LINE_TYPE,
@@ -48,6 +49,7 @@ import {
     dxfVec,
     ocsToWorld,
 } from "./dxfModel";
+import { type ImportedUnits, importUnits } from "./dxfUnits";
 
 const DEG = Math.PI / 180;
 
@@ -58,6 +60,8 @@ export interface DxfImportResult {
     unsupported: string[];
     /** How many entities produced a node, for the caller to report. */
     imported: number;
+    /** The units the file switched the app to, or undefined if they did not change. */
+    newUnits: ImportedUnits | undefined;
 }
 
 /**
@@ -179,8 +183,16 @@ export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: s
         }
     });
 
-    if (nodes.length > 0) folder.add(...nodes);
-    return { node: folder, unsupported: [...unsupported].sort(), imported: nodes.length };
+    // Adding to the folder is what draws the nodes, and a dimension writes its label then,
+    // so the units and styles have to be right first. Styles come after units because
+    // their precision is read in the file's unit type.
+    let newUnits: ImportedUnits | undefined;
+    if (nodes.length > 0) {
+        newUnits = importUnits(drawing.insUnits, drawing.lUnits);
+        importDimensionStyles(drawing.dimStyles);
+        folder.add(...nodes);
+    }
+    return { node: folder, unsupported: [...unsupported].sort(), imported: nodes.length, newUnits };
 }
 
 /** Guards against a block that references itself, directly or through another block. */
@@ -670,9 +682,9 @@ function buildDimension(
         radius,
         normal: toXYZ(placement.vector(entity.normal)),
         xAxis: XYZ.unitX,
-        // Kept even when this drawing has no such style: `DimensionSetup.styleFor` draws
-        // it in the current style meanwhile, and the name is still right if the file's
-        // DIMSTYLE table is imported later or the user recreates the style by hand.
+        // Kept even when the file names a style it does not define: `DimensionSetup.styleFor`
+        // draws it in the current style meanwhile, and the name is still right if the user
+        // creates that style later.
         styleName: entity.styleName,
     });
 }
