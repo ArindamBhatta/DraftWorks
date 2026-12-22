@@ -50,6 +50,7 @@ import {
     type Material as ThreeMaterial,
     Vector3,
 } from "three";
+import { EdgeBatcher } from "./edgeBatcher";
 import { ThreeRefSegmentAnnotation } from "./threeAnnotation";
 import { ThreeDimension } from "./threeDimension";
 import { ThreeGeometry } from "./threeGeometry";
@@ -66,6 +67,8 @@ export class ThreeVisualContext implements IVisualContext {
     readonly visualShapes: Group;
     readonly tempShapes: Group;
     readonly cssObjects: Group;
+    /** Draws the plain lines of every ThreeGeometry in a few draw calls - see EdgeBatcher. */
+    readonly edgeBatcher: EdgeBatcher;
 
     constructor(
         readonly visual: IVisual,
@@ -74,7 +77,12 @@ export class ThreeVisualContext implements IVisualContext {
         this.visualShapes = new Group();
         this.tempShapes = new Group();
         this.cssObjects = new Group();
-        scene.add(this.visualShapes, this.tempShapes, this.cssObjects);
+        this.edgeBatcher = new EdgeBatcher(this.visualShapes);
+        scene.add(this.visualShapes, this.tempShapes, this.cssObjects, this.edgeBatcher.group);
+        // After three has updated every world matrix and before it draws anything, so
+        // the batches see each object's final position and state for this very frame.
+        // Every render of this scene goes through here, whichever view or snapshot asks.
+        scene.onBeforeRender = () => this.edgeBatcher.sync();
         visual.document.modelManager.addNodeObserver(this.handleNodeChanged);
         visual.document.modelManager.materials.onCollectionChanged(this.onMaterialCollectionChanged);
 
@@ -244,7 +252,9 @@ export class ThreeVisualContext implements IVisualContext {
         this.tempShapes.clear();
         this._visualNodeMap.clear();
         this._NodeVisualMap.clear();
-        this.scene.remove(this.visualShapes, this.tempShapes);
+        this.edgeBatcher.dispose();
+        this.scene.onBeforeRender = () => {};
+        this.scene.remove(this.visualShapes, this.tempShapes, this.edgeBatcher.group);
     }
 
     getNode(visual: IVisualObject): INode | undefined {
@@ -466,6 +476,7 @@ export class ThreeVisualContext implements IVisualContext {
             this._NodeVisualMap.set(node, visualObject);
             this.applyLayerStyling(node, visualObject);
             node.onPropertyChanged(this.onNodePropertyChanged);
+            if (visualObject instanceof ThreeGeometry) this.edgeBatcher.add(visualObject);
         }
     }
 
@@ -495,6 +506,7 @@ export class ThreeVisualContext implements IVisualContext {
             this._NodeVisualMap.delete(m);
             if (!visual) return;
             m.removePropertyChanged(this.onNodePropertyChanged);
+            if (visual instanceof ThreeGeometry) this.edgeBatcher.remove(visual);
             this._visualNodeMap.delete(visual);
             visual.parent?.remove(visual);
             visual.dispose();

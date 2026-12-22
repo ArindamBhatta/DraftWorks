@@ -10,6 +10,7 @@ import {
     type FaceMeshData,
     type IShape,
     type IShapeMeshData,
+    type ISubShape,
     ShapeTypeUtils,
     type VertexMeshData,
 } from "../shape";
@@ -257,6 +258,37 @@ export abstract class ParameterShapeNode extends ShapeNode {
     // caching/invalidation plumbing; this is the one body-specific line of "what do
     // I actually build."
     protected abstract generateShape(): Result<IShape>;
+
+    /**
+     * A mesh to draw this body with before anything has needed its kernel shape - see
+     * CurveMeshes for why. Bodies simple enough to tessellate in plain arithmetic
+     * override it; undefined means "build the shape and mesh that", as before.
+     *
+     * Only used while the shape has never been built: once it exists - because the body
+     * was edited, or something read `shape` - the kernel's own mesh is what any later
+     * redraw uses.
+     */
+    protected displayMesh(): IShapeMeshData | undefined {
+        return undefined;
+    }
+
+    /**
+     * Sub-shape `index` of the kernel shape, building it on first call. What a
+     * displayMesh's ranges hand to picking in place of a sub-shape they do not hold.
+     */
+    protected readonly kernelSubShape = (index: number): ISubShape | undefined => {
+        const mesh = this.shape.unchecked()?.mesh;
+        const ranges = mesh?.vertexs?.range ?? mesh?.edges?.range;
+        return ranges?.[index]?.shape;
+    };
+
+    protected override createMesh(): IShapeMeshData {
+        if (!this._shape.isOk && this._shape.error === SHAPE_UNDEFINED) {
+            const mesh = this.displayMesh();
+            if (mesh) return mesh;
+        }
+        return super.createMesh();
+    }
 }
 
 export interface EditableShapeNodeOptions {

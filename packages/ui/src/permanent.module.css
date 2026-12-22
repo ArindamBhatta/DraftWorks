@@ -42,3 +42,23 @@ dialog::backdrop {
 .message {
     margin-top: 12px;
 }
+
+.bar {
+    margin-top: 12px;
+    width: 220px;
+    height: 6px;
+    border-radius: 3px;
+    background-color: var(--loading-border-color);
+    overflow: hidden;
+}
+
+.fill {
+    width: 0%;
+    height: 100%;
+    background-color: var(--foreground-color);
+}
+
+.percent {
+    margin-top: 6px;
+    font-variant-numeric: tabular-nums;
+}

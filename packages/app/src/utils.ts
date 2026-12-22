@@ -15,9 +15,9 @@ export async function importFiles(application: IApplication, files: File[] | Fil
     const document = application.activeView?.document ?? (await application.newDocument("Untitled"));
     PubSub.default.pub(
         "showPermanent",
-        async () => {
+        async (progress) => {
             await Transaction.executeAsync(document, "import model", async () => {
-                await document.application.dataExchange.import(document, files);
+                await document.application.dataExchange.import(document, files, progress);
             });
             document.application.activeView?.cameraController.fitContent();
         },

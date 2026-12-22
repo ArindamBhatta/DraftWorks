@@ -1,14 +1,17 @@
+import { addChildren, dimensionStylesForExport, dxfToNodes, nodesToDxf, writeDxf } from "@draftworks/app";
 import {
-    DxfParseError,
-    detectDrawingFormat,
-    dimensionStylesForExport,
-    dwgVersionName,
-    dxfToNodes,
-    nodesToDxf,
-    readDxf,
-    writeDxf,
-} from "@draftworks/app";
-import { I18n, type IDataExchange, type IDocument, PubSub, type VisualNode } from "@draftworks/core";
+    type FolderNode,
+    I18n,
+    type IDataExchange,
+    type IDocument,
+    type INode,
+    type ProgressReporter,
+    PubSub,
+    type VisualNode,
+    yieldToBrowser,
+} from "@draftworks/core";
+import type { DrawingReadFailure, DrawingReadResult } from "./drawingRead";
+import { DrawingReader } from "./drawingReader";
 
 /**
  * DWG and DXF, both directions.
@@ -48,32 +51,37 @@ export class DefaultDataExchange implements IDataExchange {
         return [".dwg", ".dxf"];
     }
 
-    async import(document: IDocument, files: FileList | File[]): Promise<void> {
+    /** Decodes and parses files off the main thread - see DrawingReader. */
+    private readonly reader = new DrawingReader();
+
+    async import(document: IDocument, files: FileList | File[], progress?: ProgressReporter): Promise<void> {
         for (const file of files) {
-            await this.importSingleFile(document, file);
+            await this.importSingleFile(document, file, progress);
         }
     }
 
-    private async importSingleFile(document: IDocument, file: File): Promise<void> {
-        let bytes: Uint8Array;
+    private async importSingleFile(
+        document: IDocument,
+        file: File,
+        progress?: ProgressReporter,
+    ): Promise<void> {
+        let read: DrawingReadResult;
         try {
-            bytes = new Uint8Array(await file.arrayBuffer());
+            read = await this.reader.read(file);
         } catch (error) {
             PubSub.default.pub("showToast", "error.default:{0}", String(error));
             return;
         }
-
-        const content = await this.readAsDxf(bytes, file.name);
-        if (content === undefined) return;
+        if (!read.ok) {
+            this.reportReadFailure(read, file.name);
+            return;
+        }
 
         let result: ReturnType<typeof dxfToNodes>;
         try {
-            const drawing = readDxf(content);
-            result = dxfToNodes(document, drawing, file.name);
+            result = dxfToNodes(document, read.drawing, file.name, { deferChildren: true });
         } catch (error) {
-            const message =
-                error instanceof DxfParseError ? I18n.translate("error.import.notDrawing") : String(error);
-            PubSub.default.pub("showToast", "error.default:{0}", message);
+            PubSub.default.pub("showToast", "error.default:{0}", String(error));
             return;
         }
 
@@ -82,7 +90,13 @@ export class DefaultDataExchange implements IDataExchange {
             return;
         }
 
+        // The folder goes in empty and is filled a slice at a time. Adding a node is what
+        // builds and draws it, and doing tens of thousands in one go would hold the page
+        // for seconds; in slices, the page keeps painting and the busy indicator can show
+        // how far it has got. Still one transaction - the caller's - so one undo takes
+        // the whole import back out.
         document.modelManager.addNode(result.node);
+        await this.addInSlices(result.node, result.children, progress);
         document.visual.update();
 
         // One message for both, because a second toast replaces the first.
@@ -98,44 +112,57 @@ export class DefaultDataExchange implements IDataExchange {
     }
 
     /**
-     * Gets ASCII DXF text out of whatever the user picked, converting DWG on the way.
-     * Returns undefined after reporting a toast, so callers can just bail.
+     * Adds `children` to `folder` in slices of about SLICE_MS each, yielding to the
+     * browser in between. Time-based rather than a fixed count because what one node
+     * costs varies tenfold between a line and a dimension, and between a desktop and a
+     * phone; a slice this long is short enough for the page to feel alive.
      */
-    private async readAsDxf(bytes: Uint8Array, name: string): Promise<string | undefined> {
-        switch (detectDrawingFormat(bytes)) {
-            case "dxf":
-                return new TextDecoder("utf-8").decode(bytes);
-
-            case "dwg": {
-                // Checked before loading 6 MB of decoder that could not read it anyway.
-                if (dwgVersionName(bytes) === undefined) {
-                    PubSub.default.pub("showToast", "error.import.dwgVersion:{0}", name);
-                    return undefined;
-                }
-                // Loaded on demand - see the note in packages/wasm/src/dwg.ts. A large
-                // DWG takes a moment, so the conversion runs behind the busy indicator.
-                const { DwgReadError, dwgToDxf } = await import("@draftworks/wasm");
-                try {
-                    return await dwgToDxf(bytes);
-                } catch (error) {
-                    const message =
-                        error instanceof DwgReadError
-                            ? I18n.translate("error.import.dwgUnreadable:{0}", name)
-                            : String(error);
-                    PubSub.default.pub("showToast", "error.default:{0}", message);
-                    return undefined;
-                }
+    private async addInSlices(folder: FolderNode, children: INode[], progress?: ProgressReporter) {
+        const SLICE_MS = 50;
+        const STEP = 256;
+        let done = 0;
+        progress?.(0, children.length);
+        while (done < children.length) {
+            const sliceStart = performance.now();
+            while (done < children.length && performance.now() - sliceStart < SLICE_MS) {
+                const next = Math.min(done + STEP, children.length);
+                addChildren(folder, children, done, next);
+                done = next;
             }
+            progress?.(done, children.length);
+            if (done < children.length) await yieldToBrowser();
+        }
+    }
 
-            // Binary DXF is a rarity that neither the DXF reader nor the DWG decoder
-            // covers, so it gets its own message rather than a generic "not a drawing".
-            case "dxf-binary":
+    /** The message for a file that produced no drawing - see DrawingReadFailure. */
+    private reportReadFailure(failure: DrawingReadFailure, name: string) {
+        switch (failure.reason) {
+            case "notDrawing":
+                PubSub.default.pub(
+                    "showToast",
+                    "error.default:{0}",
+                    I18n.translate("error.import.notDrawing"),
+                );
+                return;
+            case "dwgVersion":
+                PubSub.default.pub("showToast", "error.import.dwgVersion:{0}", name);
+                return;
+            case "dwgUnreadable":
+                PubSub.default.pub(
+                    "showToast",
+                    "error.default:{0}",
+                    I18n.translate("error.import.dwgUnreadable:{0}", name),
+                );
+                return;
+            case "binaryDxf":
                 PubSub.default.pub("showToast", "error.import.binaryDxf:{0}", name);
-                return undefined;
-
-            default:
+                return;
+            case "unsupported":
                 PubSub.default.pub("showToast", "error.import.unsupportedFileType:{0}", name);
-                return undefined;
+                return;
+            case "error":
+                PubSub.default.pub("showToast", "error.default:{0}", failure.message);
+                return;
         }
     }
 

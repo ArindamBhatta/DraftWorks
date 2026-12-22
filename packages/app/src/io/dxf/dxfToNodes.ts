@@ -54,8 +54,13 @@ import { type ImportedUnits, importUnits } from "./dxfUnits";
 const DEG = Math.PI / 180;
 
 export interface DxfImportResult {
-    /** One folder per imported file, holding everything the drawing contained. */
+    /**
+     * One folder per imported file, holding everything the drawing contained - or, with
+     * `deferChildren`, empty, for the caller to fill from `children`.
+     */
     node: FolderNode;
+    /** The nodes built from the drawing's entities, in drawing order. */
+    children: INode[];
     /** Entity types the file used that produced nothing. */
     unsupported: string[];
     /** How many entities produced a node, for the caller to report. */
@@ -168,7 +173,35 @@ const toXYZ = (v: DxfVec): XYZ => new XYZ({ x: v.x, y: v.y, z: v.z });
 const place = (p: DxfVec, normal: DxfVec, placement: Placement): XYZ =>
     toXYZ(placement.point(ocsToWorld(p, normal)));
 
-export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: string): DxfImportResult {
+export interface DxfToNodesOptions {
+    /**
+     * Build the nodes but leave adding them to the folder to the caller. Adding is what
+     * draws them, which is most of an import's time; a caller that adds them a slice at a
+     * time can keep the page responsive and show progress - see DefaultDataExchange.
+     */
+    deferChildren?: boolean;
+}
+
+/** How many nodes go into one add() call: spreading them all at once overflows the argument limit. */
+const ADD_CHUNK = 4096;
+
+/**
+ * Adds `nodes` to `folder`, ADD_CHUNK at a time. One add(...nodes) for a whole drawing
+ * passes every node as a separate argument, and engines cap that - JavaScriptCore, which
+ * every browser on an iPhone uses, at 65536 - so a drawing past that size failed to import.
+ */
+export function addChildren(folder: FolderNode, nodes: readonly INode[], from = 0, to = nodes.length): void {
+    for (let i = from; i < to; i += ADD_CHUNK) {
+        folder.add(...nodes.slice(i, Math.min(i + ADD_CHUNK, to)));
+    }
+}
+
+export function dxfToNodes(
+    document: IDocument,
+    drawing: DxfDrawing,
+    fileName: string,
+    options: DxfToNodesOptions = {},
+): DxfImportResult {
     const layers = resolveLayers(document, drawing);
     const blocks = new Map(drawing.blocks.map((block) => [block.name.toUpperCase(), block]));
     const folder = new FolderNode({ document, name: fileName });
@@ -190,9 +223,15 @@ export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: s
     if (nodes.length > 0) {
         newUnits = importUnits(drawing.insUnits, drawing.lUnits);
         importDimensionStyles(drawing.dimStyles);
-        folder.add(...nodes);
+        if (!options.deferChildren) addChildren(folder, nodes);
     }
-    return { node: folder, unsupported: [...unsupported].sort(), imported: nodes.length, newUnits };
+    return {
+        node: folder,
+        children: nodes,
+        unsupported: [...unsupported].sort(),
+        imported: nodes.length,
+        newUnits,
+    };
 }
 
 /** Guards against a block that references itself, directly or through another block. */

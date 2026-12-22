@@ -1,4 +1,5 @@
 export * from "./curve";
+export * from "./curveMeshes";
 export * from "./geometry";
 export * from "./geometryUtils";
 export * from "./lineType";

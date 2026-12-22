@@ -28,6 +28,7 @@ import type { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { Constants } from "./constants";
+import { type BatchableEdges, setDrawnByBatch } from "./edgeBatcher";
 import {
     defaultEdgeMaterial,
     defaultVertexMaterial,
@@ -41,7 +42,7 @@ import { ThreeHelper } from "./threeHelper";
 import type { ThreeVisualContext } from "./threeVisualContext";
 import { ThreeVisualObject } from "./threeVisualObject";
 
-export class ThreeGeometry extends ThreeVisualObject implements IVisualGeometry {
+export class ThreeGeometry extends ThreeVisualObject implements IVisualGeometry, BatchableEdges {
     private _faceMaterial: Material | Material[];
     private _edges?: LineSegments2;
     private _faces?: Mesh;
@@ -127,6 +128,7 @@ export class ThreeGeometry extends ThreeVisualObject implements IVisualGeometry 
         const buff = ThreeGeometryFactory.createVertexBufferGeometry(data);
         this._vertexs = new Points(buff, defaultVertexMaterial);
         this._vertexs.layers.set(Constants.Layers.Wireframe);
+        this.applyLineVisibility();
         this.add(this._vertexs);
     }
 
@@ -193,8 +195,32 @@ export class ThreeGeometry extends ThreeVisualObject implements IVisualGeometry 
      * stand-in, and the stand-in does not flicker away the moment it appears.
      */
     setLinesStoodIn(stoodIn: boolean) {
-        if (this._edges) this._edges.visible = !stoodIn;
-        if (this._vertexs) this._vertexs.visible = !stoodIn;
+        this._linesStoodIn = stoodIn;
+        this.applyLineVisibility();
+    }
+
+    private _linesStoodIn = false;
+    get linesStoodIn(): boolean {
+        return this._linesStoodIn;
+    }
+
+    private _batched = false;
+
+    /**
+     * Whether an EdgeBatcher is drawing these lines, so they must not draw themselves as
+     * well. Only the drawing moves: the lines stay here, pickable and selectable.
+     */
+    setBatched(batched: boolean) {
+        this._batched = batched;
+        this.applyLineVisibility();
+    }
+
+    private applyLineVisibility() {
+        if (this._edges) {
+            this._edges.visible = !this._linesStoodIn && !this._batched;
+            setDrawnByBatch(this._edges, this._batched && !this._linesStoodIn);
+        }
+        if (this._vertexs) this._vertexs.visible = !this._linesStoodIn;
     }
 
     private initEdges(data: EdgeMeshData) {
@@ -206,6 +232,7 @@ export class ThreeGeometry extends ThreeVisualObject implements IVisualGeometry 
         // node's Linetype can be switched to a dashed one later without rebuilding the
         // geometry.
         this._edges.computeLineDistances();
+        this.applyLineVisibility();
         this.add(this._edges);
     }
 

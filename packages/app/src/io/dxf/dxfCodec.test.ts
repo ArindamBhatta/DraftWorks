@@ -294,6 +294,21 @@ describe("writing", () => {
     });
 });
 
+test("a drawing of tens of thousands of entities writes and reads back whole", () => {
+    // Regression: the writer spread every line of the entity section into one push(),
+    // which overflows the stack long before a real survey or site plan's size.
+    const lines: DxfEntity[] = Array.from({ length: 60000 }, (_, i) => ({
+        type: "line",
+        layer: "0",
+        start: dxfVec(i, 0),
+        end: dxfVec(i, 1),
+    }));
+    const big = drawingWith();
+    big.entities = lines;
+    const drawing = readDxf(writeDxf(big));
+    expect(drawing.entities.length).toBe(60000);
+});
+
 describe("round trip", () => {
     const roundTrip = (...entities: DxfEntity[]) => readDxf(writeDxf(drawingWith(...entities)));
 

@@ -1,4 +1,5 @@
 import {
+    CurveMeshes,
     FacebaseNode,
     type GeometryFact,
     type I18nKeys,
@@ -82,5 +83,12 @@ export class CircleNode extends FacebaseNode {
         if (!circle.isOk || !this.isFace) return circle;
         const wire = shapeFactory.wire([circle.value]);
         return wire.isOk ? wire.value.toFace() : circle;
+    }
+
+    // Drawn without the kernel until something needs the shape - see CurveMeshes. Not
+    // a filled disc: that is a tessellated face, which only the kernel makes.
+    protected override displayMesh() {
+        if (this.isFace) return undefined;
+        return CurveMeshes.circle(this.normal, this.center, this.radius, this.kernelSubShape);
     }
 }
