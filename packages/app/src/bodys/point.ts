@@ -1,4 +1,5 @@
 import {
+    CurveMeshes,
     type I18nKeys,
     type IDocument,
     type IShape,
@@ -38,5 +39,10 @@ export class PointNode extends ParameterShapeNode {
 
     generateShape(): Result<IShape, string> {
         return shapeFactory.point(this.position);
+    }
+
+    // Drawn without the kernel until something needs the shape - see CurveMeshes.
+    protected override displayMesh() {
+        return CurveMeshes.point(this.position, this.kernelSubShape);
     }
 }

@@ -15,6 +15,7 @@ import {
     DXF_UP,
     type DxfBlock,
     type DxfDimensionKind,
+    type DxfDimStyleRecord,
     type DxfDrawing,
     type DxfEntity,
     type DxfLayerRecord,
@@ -199,6 +200,9 @@ function readHeader(tags: DxfTag[], start: number, drawing: DxfDrawing): number 
         if (variable === "$INSUNITS" && tag.code === 70) {
             const value = Number.parseInt(tag.value.trim(), 10);
             if (Number.isFinite(value)) drawing.insUnits = value;
+        } else if (variable === "$LUNITS" && tag.code === 70) {
+            const value = Number.parseInt(tag.value.trim(), 10);
+            if (Number.isFinite(value)) drawing.lUnits = value;
         }
     }
     return i;
@@ -218,6 +222,10 @@ function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing): number 
         if (tableName === "LAYER") {
             for (const record of result.records) {
                 if (record.name === "LAYER") drawing.layers.push(buildLayer(record.tags));
+            }
+        } else if (tableName === "DIMSTYLE") {
+            for (const record of result.records) {
+                if (record.name === "DIMSTYLE") drawing.dimStyles.push(buildDimStyle(record.tags));
             }
         }
         i = result.end;
@@ -240,6 +248,23 @@ function buildLayer(tags: DxfTag[]): DxfLayerRecord {
         plot: has(tags, 290) ? number(tags, 290, 1) !== 0 : true,
         lineType: lineType || "CONTINUOUS",
         lineWeight: has(tags, 370) ? lineWeightFromDxf(number(tags, 370, -1)) : undefined,
+    };
+}
+
+/** A size missing from the record has the default DXF documents for it, not zero. */
+function buildDimStyle(tags: DxfTag[]): DxfDimStyleRecord {
+    return {
+        name: text(tags, 2),
+        scale: number(tags, 40, 1),
+        arrowSize: number(tags, 41, 0.18),
+        extensionOffset: number(tags, 42, 0.0625),
+        extensionBeyond: number(tags, 44, 0.18),
+        dimLineExtend: number(tags, 46, 0),
+        extensionLength: number(tags, 49, 1),
+        textHeight: number(tags, 140, 0.18),
+        centerMark: number(tags, 141, 0.09),
+        textGap: number(tags, 147, 0.09),
+        decimals: number(tags, 271, 4),
     };
 }
 

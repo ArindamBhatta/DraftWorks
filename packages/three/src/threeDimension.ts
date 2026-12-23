@@ -256,11 +256,12 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
      */
     updateScale(pixelsPerUnit: number) {
         const style = DimensionSetup.styleFor(this.annotation.styleName);
-        const px = Math.round(style.textHeight * style.overallScale * pixelsPerUnit);
-        const clamped = Math.max(8, Math.min(72, px));
-        if (clamped === this._lastFontPx) return;
-        this._lastFontPx = clamped;
-        this._labelElement.style.fontSize = `${clamped}px`;
+        // No floor or ceiling, as in ThreeText.updateScale: a minimum readable size would
+        // leave the labels standing still while the drawing shrinks, until they cover it.
+        const px = style.textHeight * style.overallScale * pixelsPerUnit;
+        if (px === this._lastFontPx) return;
+        this._lastFontPx = px;
+        this._labelElement.style.fontSize = `${px}px`;
     }
 
     /**

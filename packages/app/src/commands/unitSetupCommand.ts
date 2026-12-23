@@ -1,6 +1,7 @@
 import {
     type BaseUnit,
     command,
+    DimensionSetup,
     I18n,
     type IApplication,
     type ICommand,
@@ -162,6 +163,9 @@ export function promptUnitSetup(): Promise<void> {
             {
                 content: "common.confirm",
                 onclick: () => {
+                    // The dimension styles keep their own precision, in the old type's
+                    // terms: left alone, 1/16" would be written to eight decimal places.
+                    DimensionSetup.convertPrecision(UnitSetup.settings.type, type);
                     UnitSetup.configure({ type, precision, baseUnit });
                     resolve();
                 },

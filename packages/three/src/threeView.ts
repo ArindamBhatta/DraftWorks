@@ -70,6 +70,7 @@ import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { CameraController } from "./cameraController";
 import { Constants } from "./constants";
+import { isDrawn } from "./edgeBatcher";
 import { setScreenDashScale } from "./materials";
 import { ThreeRefSegmentAnnotation } from "./threeAnnotation";
 import { ThreeDimension } from "./threeDimension";
@@ -377,11 +378,17 @@ export class ThreeView extends Observable implements IView {
 
         const pixelsPerUnit = this.height / worldHeight;
         setScreenDashScale(pixelsPerUnit);
+        // Every text is resized before any is measured: alternating the two would force a
+        // page layout per text - see ThreeText.updateScale.
+        const resized: ThreeText[] = [];
         this.content.visualShapes.traverse((object) => {
-            if (object instanceof ThreeDimension || object instanceof ThreeText) {
+            if (object instanceof ThreeText) {
+                if (object.updateScale(pixelsPerUnit)) resized.push(object);
+            } else if (object instanceof ThreeDimension) {
                 object.updateScale(pixelsPerUnit);
             }
         });
+        for (const text of resized) text.fitHitPlane();
     }
 
     resize(width: number, height: number) {
@@ -833,7 +840,8 @@ export class ThreeView extends Observable implements IView {
         for (const object of visual.wholeVisual()) {
             // A face hidden by 2D wireframe mode is not drawn, so it must not be
             // selectable either - same rule the raycaster follows for a click.
-            if (!object.visible || !this.camera.layers.test(object.layers)) continue;
+            // isDrawn, not visible: a line drawn by its batch has its own copy hidden.
+            if (!isDrawn(object) || !this.camera.layers.test(object.layers)) continue;
 
             const box = this.projectObjectBox(object);
             if (!box) continue;

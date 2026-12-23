@@ -87,6 +87,10 @@ the round-trip notes in `packages/app/src/io/dxf` apply to DWG exactly as to DXF
 exported MTEXT comes back with height 0. Upstream corrected exactly those numbers after
 0.13.3, so the patch should be dropped when `LIBREDWG_VERSION` moves past 0.13.4.
 
+It also corrects `bit_read_H` in `src/bits.c`, which cut every handle in a pre-2018 drawing
+to 16 bits. A drawing whose handles pass 65535 - most production drawings - then imported
+as empty. Upstream has fixed this since 0.13.3 too.
+
 LibreDWG is GPL-3.0-or-later. DraftWorks is AGPL-3.0, and GPLv3 §13 expressly permits the
 combination, so the resulting work is distributable under the AGPL. Anything linking
 LibreDWG inherits copyleft — keep that in mind before adding proprietary components to

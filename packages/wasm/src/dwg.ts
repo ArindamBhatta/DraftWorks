@@ -72,6 +72,16 @@ export async function dwgToDxf(bytes: Uint8Array, options?: DwgWasmOptions): Pro
         // conversion, which detaches the old view.
         const text = new TextDecoder("utf-8").decode(module.HEAPU8.slice(result, result + size));
         module._dwg_wasm_release();
+
+        // LibreDWG's DXF writer stops at the first block it cannot make sense of, and
+        // reports that as a minor error with everything after it missing. The drawing
+        // itself is in ENTITIES, which comes after the blocks, so a conversion without
+        // that section is a failed read and not an empty drawing.
+        if (!/^ENTITIES\r?$/m.test(text)) {
+            throw new DwgReadError(
+                `libredwg stopped before the entities, error 0x${(code >>> 0).toString(16)}`,
+            );
+        }
         return text;
     } finally {
         module._free(pointer);

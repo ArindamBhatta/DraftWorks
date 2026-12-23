@@ -2,6 +2,7 @@
 // ink on the paper. arc itself  just four numbers: center, start, angle, normal. This is what gets saved into your file,
 
 import {
+    CurveMeshes,
     type GeometryFact,
     type I18nKeys,
     type IDocument,
@@ -85,5 +86,10 @@ export class ArcNode extends ParameterShapeNode {
     //turn those four numbers into an OCCT shape via shapeFactory.arc.
     generateShape(): Result<IShape, string> {
         return shapeFactory.arc(this.normal, this.center, this.start, this.angle);
+    }
+
+    // Drawn without the kernel until something needs the shape - see CurveMeshes.
+    protected override displayMesh() {
+        return CurveMeshes.arc(this.normal, this.center, this.start, this.angle, this.kernelSubShape);
     }
 }

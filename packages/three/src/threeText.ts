@@ -119,7 +119,7 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
         // Force the pixel sizing to be recomputed even if the zoom has not moved.
         const pixelsPerUnit = this._pixelsPerUnit;
         this._pixelsPerUnit = 0;
-        if (pixelsPerUnit > 0) this.updateScale(pixelsPerUnit);
+        if (this.updateScale(pixelsPerUnit)) this.fitHitPlane();
         else this.layoutHitPlane(this.annotation.layout());
     }
 
@@ -129,12 +129,16 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
 
     /**
      * Converts the annotation's drawing-unit height into a pixel font size for the
-     * current zoom, then re-fits the pick quad to whatever the browser actually laid
-     * out. Called from the view's render tick, so it returns early unless the zoom
-     * really moved.
+     * current zoom. Called from the view's render tick, so it returns early unless the
+     * zoom really moved; true means it did, and fitHitPlane is now due.
+     *
+     * Only writes to the DOM. Measuring here as well would make the browser lay the page
+     * out again for every single text, which on a drawing with thousands of them froze
+     * each zoom step for many seconds - so a caller with many texts must scale them all
+     * first and only then fit them, for one layout in total.
      */
-    updateScale(pixelsPerUnit: number) {
-        if (pixelsPerUnit <= 0 || pixelsPerUnit === this._pixelsPerUnit) return;
+    updateScale(pixelsPerUnit: number): boolean {
+        if (pixelsPerUnit <= 0 || pixelsPerUnit === this._pixelsPerUnit) return false;
         this._pixelsPerUnit = pixelsPerUnit;
 
         // No floor or ceiling here: the text has to keep shrinking and growing with the
@@ -143,8 +147,12 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
         this._inner.style.width = this.annotation.isMultiline
             ? `${this.annotation.boxWidth * pixelsPerUnit}px`
             : "";
+        return true;
+    }
 
-        this.layoutHitPlane(this.measure(pixelsPerUnit));
+    /** Re-fits the pick quad to what the browser laid out. Only reads the DOM - see updateScale. */
+    fitHitPlane() {
+        this.layoutHitPlane(this.measure(this._pixelsPerUnit));
     }
 
     /**

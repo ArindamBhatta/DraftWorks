@@ -35,6 +35,7 @@ import type { CursorType, IView } from "../visual";
 import type { AsyncController } from "./asyncController";
 import type { IDisposable } from "./disposable";
 import type { MessageType } from "./messageType";
+import type { ProgressReporter } from "./progress";
 import type { Result } from "./result";
 
 export interface PubSubEventMap {
@@ -136,7 +137,15 @@ export interface PubSubEventMap {
         handler: (text: string) => Result<string, I18nKeys>,
         onCancelled?: () => void,
     ) => void;
-    showPermanent: (action: () => Promise<void>, message: I18nKeys, ...args: any[]) => void;
+    /**
+     * Runs `action` behind the modal busy indicator. An action that can say how far it has
+     * got calls the reporter it is handed, and the indicator shows a progress bar.
+     */
+    showPermanent: (
+        action: (progress: ProgressReporter) => Promise<void>,
+        message: I18nKeys,
+        ...args: any[]
+    ) => void;
     /** Fills whatever properties UI is already open. Published on every selection change. */
     showProperties(document: IDocument, nodes: INode[]): void;
     /**

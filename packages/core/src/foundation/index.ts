@@ -110,6 +110,7 @@ export * from "./messageType";
 export * from "./objectStorage";
 export * from "./observer";
 export * from "./precision";
+export * from "./progress";
 export * from "./pubsub";
 export * from "./result";
 export * from "./signal";

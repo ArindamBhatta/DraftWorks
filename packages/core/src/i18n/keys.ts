@@ -479,6 +479,8 @@ export const I18N_KEYS = [
     "error.import.dwgUnreadable:{0}",
     "error.import.emptyDxf:{0}",
     "toast.import.skippedEntities:{0}",
+    "toast.import.unitChanged:{0}",
+    "toast.import.unitChangedAndSkipped:{0}{1}",
     "toast.export.skippedNodes:{0}",
     "error.input.cannotInputANumber",
     "error.offset.invalidDistance",

@@ -63,7 +63,10 @@ class TagWriter {
     }
 
     append(other: TagWriter): this {
-        this.lines.push(...other.lines);
+        // A loop, not push(...other.lines): spreading passes every line as an argument,
+        // and a drawing of a few tens of thousands of entities is a million lines - far
+        // past the engine's argument limit, so export failed with a stack overflow.
+        for (const line of other.lines) this.lines.push(line);
         return this;
     }
 

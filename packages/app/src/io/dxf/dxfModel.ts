@@ -244,6 +244,35 @@ export interface DxfLayerRecord {
     lineWeight?: number;
 }
 
+/**
+ * The sizes in a DIMSTYLE record, as the file states them: DIMSCALE is not folded in, and
+ * may be 0. Only sizes are read - without them an imported dimension is drawn in the
+ * current style's, which belong to another drawing's scale.
+ */
+export interface DxfDimStyleRecord {
+    name: string;
+    /** 40, DIMSCALE. 0 means "worked out per viewport", which has no meaning here. */
+    scale: number;
+    /** 41, DIMASZ. */
+    arrowSize: number;
+    /** 42, DIMEXO. */
+    extensionOffset: number;
+    /** 44, DIMEXE. */
+    extensionBeyond: number;
+    /** 46, DIMDLE. */
+    dimLineExtend: number;
+    /** 49, DIMFXL. */
+    extensionLength: number;
+    /** 140, DIMTXT. */
+    textHeight: number;
+    /** 141, DIMCEN. 0 draws no mark, negative draws centre lines. */
+    centerMark: number;
+    /** 147, DIMGAP. Negative puts a box round the text; the size is its magnitude. */
+    textGap: number;
+    /** 271, DIMDEC: decimal places, or the power of two under a fractional format. */
+    decimals: number;
+}
+
 export interface DxfBlock {
     name: string;
     basePoint: DxfVec;
@@ -252,10 +281,13 @@ export interface DxfBlock {
 
 export interface DxfDrawing {
     layers: DxfLayerRecord[];
+    dimStyles: DxfDimStyleRecord[];
     blocks: DxfBlock[];
     entities: DxfEntity[];
     /** $INSUNITS. See DXF_UNITS. 0 is "unitless". */
     insUnits: number;
+    /** $LUNITS, how lengths are written. See DXF_LENGTH_FORMATS. 0 when the file does not say. */
+    lUnits: number;
     /**
      * Entity types that were present but have no representation here, deduplicated.
      * Surfaced to the user rather than silently dropped.
@@ -265,9 +297,11 @@ export interface DxfDrawing {
 
 export const emptyDrawing = (): DxfDrawing => ({
     layers: [],
+    dimStyles: [],
     blocks: [],
     entities: [],
     insUnits: 0,
+    lUnits: 0,
     unsupported: [],
 });
 
@@ -279,6 +313,15 @@ export const DXF_UNITS = {
     mm: 4,
     cm: 5,
     m: 6,
+} as const;
+
+/** $LUNITS values, as UnitSetup's length types. */
+export const DXF_LENGTH_FORMATS = {
+    scientific: 1,
+    decimal: 2,
+    engineering: 3,
+    architectural: 4,
+    fractional: 5,
 } as const;
 
 export const DXF_LINETYPE_BYLAYER = "ByLayer";

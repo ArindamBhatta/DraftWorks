@@ -1,9 +1,11 @@
+import { DimensionAnnotation, DimensionSetup, type IDocument, XYZ } from "@draftworks/core";
 import { describe, expect, test } from "@rstest/core";
 import { PerspectiveCamera, Raycaster, Vector2 } from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { lineGeometry } from "./threeDimension";
+import { lineGeometry, ThreeDimension } from "./threeDimension";
+import type { ThreeVisualContext } from "./threeVisualContext";
 
 const raycastAt = (object: LineSegments2) => {
     const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
@@ -57,5 +59,41 @@ describe("lineGeometry", () => {
     test("accepts a Float32Array without copying it into a plain array", () => {
         const geometry = lineGeometry(new Float32Array([0, 0, 0, 1, 0, 0]));
         expect(geometry.attributes["instanceStart"].count).toBe(1);
+    });
+});
+
+describe("label size", () => {
+    /** The label's font size after the view has zoomed to `pixelsPerUnit`. */
+    const fontPxAt = (dimension: ThreeDimension, pixelsPerUnit: number) => {
+        dimension.updateScale(pixelsPerUnit);
+        const label = dimension.children.find((child) => "element" in child) as unknown as {
+            element: HTMLElement;
+        };
+        return Number.parseFloat(label.element.style.fontSize);
+    };
+
+    /**
+     * The label used to be held between 8 and 72 pixels, so zooming out on a large drawing
+     * shrank everything but its dimension text, which ended up covering it.
+     */
+    test("follows the zoom all the way out and all the way in", () => {
+        const annotation = new DimensionAnnotation({
+            document: { modelManager: { currentLayerId: "0" } } as unknown as IDocument,
+            annotationType: "dimension",
+            dimensionType: "linear",
+            name: "Dimension",
+            startPoint: XYZ.zero,
+            endPoint: new XYZ({ x: 100, y: 0, z: 0 }),
+            offsetPoint: new XYZ({ x: 50, y: 20, z: 0 }),
+            normal: XYZ.unitZ,
+            xAxis: XYZ.unitX,
+        });
+        const dimension = new ThreeDimension({} as ThreeVisualContext, annotation);
+        const { textHeight, overallScale } = DimensionSetup.settings;
+
+        for (const pixelsPerUnit of [0.001, 1, 1000]) {
+            expect(fontPxAt(dimension, pixelsPerUnit)).toBeCloseTo(textHeight * overallScale * pixelsPerUnit);
+        }
+        dimension.dispose();
     });
 });

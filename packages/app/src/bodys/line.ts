@@ -1,4 +1,5 @@
 import {
+    CurveMeshes,
     type GeometryFact,
     type I18nKeys,
     type IDocument,
@@ -56,6 +57,11 @@ export class LineNode extends ParameterShapeNode {
 
     generateShape(): Result<IShape, string> {
         return shapeFactory.line(this.start, this.end);
+    }
+
+    // Drawn without the kernel until something needs the shape - see CurveMeshes.
+    protected override displayMesh() {
+        return CurveMeshes.line(this.start, this.end, this.kernelSubShape);
     }
 }
 

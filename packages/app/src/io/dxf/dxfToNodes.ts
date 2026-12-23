@@ -37,6 +37,7 @@ import { LineNode } from "../../bodys/line";
 import { PointNode } from "../../bodys/point";
 import { PolygonNode } from "../../bodys/polygon";
 import { WireNode } from "../../bodys/wire";
+import { importDimensionStyles } from "./dxfDimStyles";
 import { bulgeArc, sampleCount, sampleSpline } from "./dxfGeometry";
 import { hatchRegions } from "./dxfHatch";
 import {
@@ -54,16 +55,24 @@ import {
     dxfVec,
     ocsToWorld,
 } from "./dxfModel";
+import { type ImportedUnits, importUnits } from "./dxfUnits";
 
 const DEG = Math.PI / 180;
 
 export interface DxfImportResult {
-    /** One folder per imported file, holding everything the drawing contained. */
+    /**
+     * One folder per imported file, holding everything the drawing contained - or, with
+     * `deferChildren`, empty, for the caller to fill from `children`.
+     */
     node: FolderNode;
+    /** The nodes built from the drawing's entities, in drawing order. */
+    children: INode[];
     /** Entity types the file used that produced nothing. */
     unsupported: string[];
     /** How many entities produced a node, for the caller to report. */
     imported: number;
+    /** The units the file switched the app to, or undefined if they did not change. */
+    newUnits: ImportedUnits | undefined;
 }
 
 /**
@@ -170,7 +179,35 @@ const toXYZ = (v: DxfVec): XYZ => new XYZ({ x: v.x, y: v.y, z: v.z });
 const place = (p: DxfVec, normal: DxfVec, placement: Placement): XYZ =>
     toXYZ(placement.point(ocsToWorld(p, normal)));
 
-export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: string): DxfImportResult {
+export interface DxfToNodesOptions {
+    /**
+     * Build the nodes but leave adding them to the folder to the caller. Adding is what
+     * draws them, which is most of an import's time; a caller that adds them a slice at a
+     * time can keep the page responsive and show progress - see DefaultDataExchange.
+     */
+    deferChildren?: boolean;
+}
+
+/** How many nodes go into one add() call: spreading them all at once overflows the argument limit. */
+const ADD_CHUNK = 4096;
+
+/**
+ * Adds `nodes` to `folder`, ADD_CHUNK at a time. One add(...nodes) for a whole drawing
+ * passes every node as a separate argument, and engines cap that - JavaScriptCore, which
+ * every browser on an iPhone uses, at 65536 - so a drawing past that size failed to import.
+ */
+export function addChildren(folder: FolderNode, nodes: readonly INode[], from = 0, to = nodes.length): void {
+    for (let i = from; i < to; i += ADD_CHUNK) {
+        folder.add(...nodes.slice(i, Math.min(i + ADD_CHUNK, to)));
+    }
+}
+
+export function dxfToNodes(
+    document: IDocument,
+    drawing: DxfDrawing,
+    fileName: string,
+    options: DxfToNodesOptions = {},
+): DxfImportResult {
     const layers = resolveLayers(document, drawing);
     const blocks = new Map(drawing.blocks.map((block) => [block.name.toUpperCase(), block]));
     const folder = new FolderNode({ document, name: fileName });
@@ -187,8 +224,22 @@ export function dxfToNodes(document: IDocument, drawing: DxfDrawing, fileName: s
         }
     });
 
-    if (nodes.length > 0) folder.add(...nodes);
-    return { node: folder, unsupported: [...unsupported].sort(), imported: nodes.length };
+    // Adding to the folder is what draws the nodes, and a dimension writes its label then,
+    // so the units and styles have to be right first. Styles come after units because
+    // their precision is read in the file's unit type.
+    let newUnits: ImportedUnits | undefined;
+    if (nodes.length > 0) {
+        newUnits = importUnits(drawing.insUnits, drawing.lUnits);
+        importDimensionStyles(drawing.dimStyles);
+        if (!options.deferChildren) addChildren(folder, nodes);
+    }
+    return {
+        node: folder,
+        children: nodes,
+        unsupported: [...unsupported].sort(),
+        imported: nodes.length,
+        newUnits,
+    };
 }
 
 /** Guards against a block that references itself, directly or through another block. */
@@ -764,9 +815,9 @@ function buildDimension(
         radius,
         normal: toXYZ(placement.vector(entity.normal)),
         xAxis: XYZ.unitX,
-        // Kept even when this drawing has no such style: `DimensionSetup.styleFor` draws
-        // it in the current style meanwhile, and the name is still right if the file's
-        // DIMSTYLE table is imported later or the user recreates the style by hand.
+        // Kept even when the file names a style it does not define: `DimensionSetup.styleFor`
+        // draws it in the current style meanwhile, and the name is still right if the user
+        // creates that style later.
         styleName: entity.styleName,
     });
 }

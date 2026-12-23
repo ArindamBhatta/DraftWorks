@@ -1,4 +1,5 @@
 import {
+    CurveMeshes,
     FacebaseNode,
     type I18nKeys,
     type IDocument,
@@ -41,5 +42,12 @@ export class PolygonNode extends FacebaseNode {
         const wire = shapeFactory.polygon(this.points);
         if (!wire.isOk || !this.isFace) return wire;
         return wire.value.toFace();
+    }
+
+    // Drawn without the kernel until something needs the shape - see CurveMeshes. Not
+    // a filled polygon: that is a tessellated face, which only the kernel makes.
+    protected override displayMesh() {
+        if (this.isFace) return undefined;
+        return CurveMeshes.polyline(this.points, this.kernelSubShape);
     }
 }
