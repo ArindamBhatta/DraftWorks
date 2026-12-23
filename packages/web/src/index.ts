@@ -1,9 +1,11 @@
 import { promptDrawingSetupIfFirstRun } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
-import { civilSiteChannel, mountCivilSiteButton, openForHost } from "./civilSite";
+import { civilSiteChannel, fetchDrawing, openForHost, openForMeasuring } from "./civilSite";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
+import { isPhoneScreen, PhoneStart } from "./viewer/phoneStart";
+import { Viewer } from "./viewer/viewer";
 
 //step1: creating an instance of Loading class
 const loading = new Loading();
@@ -15,17 +17,54 @@ document.body.appendChild(loading);
 async function handleApplicationBuilt(app: IApplication) {
     document.body.removeChild(loading);
 
-    const { plugins, fileUrl, host } = parseStartupParams(window.location.search);
+    const { plugins, fileUrl, host, mode } = parseStartupParams(window.location.search);
     const channel = civilSiteChannel(host);
-    if (channel) mountCivilSiteButton(app, channel);
+    // mode=view / mode=pick: the phone viewer. With a host but no mode, the full
+    // editor - and no send button: only pick mode sends anything back. Its Open chip
+    // can pick another drawing from the phone; CivilSite hears about it as it does
+    // about the one it gave.
+    const send = (message: object) => channel?.postMessage(JSON.stringify(message));
+    const hostStart = mode
+        ? new PhoneStart(
+              app,
+              () => {
+                  send({ type: "opened" });
+                  viewer?.refresh();
+              },
+              (error) =>
+                  send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }),
+          )
+        : undefined;
+    const viewer = mode ? new Viewer(app, mode, channel, () => hostStart?.pickFile()) : undefined;
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);
+    }
+    // DraftWorks itself (no host) on a phone: people come to read and measure a
+    // drawing, so a phone only ever gets the viewer - pan and the measuring tools,
+    // never the editor's drawing tools. The drawing comes from the link if there is
+    // one, else the engineer is asked for a file. Desktop site gives a wide viewport,
+    // which is not a phone screen, so that is the way to the full editor.
+    if (!host && isPhoneScreen()) {
+        const viewer = new Viewer(app, "view", undefined, () => start.pickFile());
+        const start = new PhoneStart(app, () => viewer.refresh());
+        if (fileUrl) {
+            try {
+                await openForMeasuring(app, await fetchDrawing(fileUrl));
+                viewer.refresh();
+                return;
+            } catch (error) {
+                Logger.error(error);
+            }
+        }
+        start.ask();
+        return;
     }
     if (fileUrl) {
         Logger.info(`loading file from: ${fileUrl}`);
         if (channel) await openForHost(app, fileUrl, channel);
         else await app.loadFileFromUrl(fileUrl);
+        viewer?.refresh();
         // Opening someone's drawing is not the moment to ask how a new one should be
         // set up - its units and dimension style came with the file.
         return;
@@ -34,7 +73,8 @@ async function handleApplicationBuilt(app: IApplication) {
     // AppBuilder has already opened a blank drawing, so the editor is behind these
     // dialogs rather than a spinner. Deliberately not awaited by build(): the loading
     // overlay has to come down first, or it would sit on top of the dialogs.
-    await promptDrawingSetupIfFirstRun();
+    // The phone viewer only reads drawings; there is nothing for it to set up.
+    if (!viewer) await promptDrawingSetupIfFirstRun();
 }
 
 try {

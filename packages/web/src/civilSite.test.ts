@@ -1,4 +1,4 @@
-import { type IApplication, type IShape, Result, ShapeTypes } from "@draftworks/core";
+import { type IApplication, type IShape, Result, ShapeTypes, UnitSetup } from "@draftworks/core";
 import { expect, test } from "@rstest/core";
 import { civilSiteChannel, measureShapes, openForHost } from "./civilSite";
 import { parseStartupParams } from "./startupParams";
@@ -36,7 +36,7 @@ test("a compound counts its faces only, not their edges again", () => {
     expect(m.lengthMm).toBe(0);
 });
 
-test("the button is only for CivilSite, and only when the app gave its channel", () => {
+test("the channel is only for CivilSite, and only when the app gave it", () => {
     expect(parseStartupParams("?host=civilsite&url=a.dwg").host).toBe("civilsite");
     expect(civilSiteChannel("civilsite")).toBeUndefined();
     const channel = { postMessage() {} };
@@ -46,8 +46,8 @@ test("the button is only for CivilSite, and only when the app gave its channel",
     delete (globalThis as { CivilSite?: unknown }).CivilSite;
 });
 
-// An app whose importer adds `adds` nodes to the drawing it is given.
-function fakeApp(adds: number) {
+// An app whose importer adds `adds` nodes to the drawing it is given, from a file in `unit`.
+function fakeApp(adds: number, unit?: string) {
     const opened: string[] = [];
     let nodes = 0;
     const document = { modelManager: { rootNode: { size: () => nodes } } };
@@ -58,6 +58,7 @@ function fakeApp(adds: number) {
             return document;
         },
         dataExchange: {
+            lastImportUnit: unit,
             import: async () => {
                 nodes += adds;
             },
@@ -67,9 +68,9 @@ function fakeApp(adds: number) {
     return { app, opened };
 }
 
-async function openWith(adds: number, response: Response | Error) {
+async function openWith(adds: number, response: Response | Error, unit?: string) {
     const sent: unknown[] = [];
-    const { app, opened } = fakeApp(adds);
+    const { app, opened } = fakeApp(adds, unit);
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
         if (response instanceof Error) throw response;
@@ -101,4 +102,14 @@ test("a download that fails, or a file nothing can be read from, is reported as 
 
     const unreadable = await openWith(0, new Response("not a drawing"));
     expect(unreadable.sent).toEqual([{ type: "failed", reason: "nothing could be read from the file" }]);
+});
+
+test("the drawing unit comes from the file, and a unitless file is taken as mm", async () => {
+    UnitSetup.configure({ baseUnit: "in" });
+    await openWith(3, new Response("dwg bytes"), "m");
+    expect(UnitSetup.millimetresPerUnit()).toBeCloseTo(1000);
+
+    UnitSetup.configure({ baseUnit: "in" });
+    await openWith(3, new Response("dwg bytes"));
+    expect(UnitSetup.millimetresPerUnit()).toBeCloseTo(1);
 });

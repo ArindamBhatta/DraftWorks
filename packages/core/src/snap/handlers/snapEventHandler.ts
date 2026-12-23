@@ -601,6 +601,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
             } else {
                 PubSub.default.pub("showToast", "toast.snap.notFoundValidPoint");
             }
+        } else if (event.pointerType !== "mouse" && event.isPrimary) {
+            // A finger has no hover: snap where it lands, so a plain tap with no drag
+            // still has a point to commit when it lifts.
+            this.pointerMove(view, event);
         }
     }
 

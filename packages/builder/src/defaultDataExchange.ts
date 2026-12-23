@@ -1,5 +1,13 @@
-import { addChildren, dimensionStylesForExport, dxfToNodes, nodesToDxf, writeDxf } from "@draftworks/app";
 import {
+    addChildren,
+    DXF_UNITS,
+    dimensionStylesForExport,
+    dxfToNodes,
+    nodesToDxf,
+    writeDxf,
+} from "@draftworks/app";
+import {
+    type BaseUnit,
     type FolderNode,
     I18n,
     type IDataExchange,
@@ -39,6 +47,8 @@ import { DrawingReader } from "./drawingReader";
  * there on what survives a round trip.
  */
 export class DefaultDataExchange implements IDataExchange {
+    lastImportUnit: BaseUnit | undefined;
+
     importFormats(): string[] {
         // DWG first: it is what the file picker should suggest, because it is what the
         // user is most likely holding.
@@ -65,6 +75,7 @@ export class DefaultDataExchange implements IDataExchange {
         file: File,
         progress?: ProgressReporter,
     ): Promise<void> {
+        this.lastImportUnit = undefined;
         let read: DrawingReadResult;
         try {
             read = await this.reader.read(file);
@@ -79,7 +90,11 @@ export class DefaultDataExchange implements IDataExchange {
 
         let result: ReturnType<typeof dxfToNodes>;
         try {
-            result = dxfToNodes(document, read.drawing, file.name, { deferChildren: true });
+            const { drawing } = read;
+            this.lastImportUnit = (Object.keys(DXF_UNITS) as (keyof typeof DXF_UNITS)[]).find(
+                (unit): unit is BaseUnit => unit !== "unitless" && DXF_UNITS[unit] === drawing.insUnits,
+            );
+            result = dxfToNodes(document, drawing, file.name, { deferChildren: true });
         } catch (error) {
             PubSub.default.pub("showToast", "error.default:{0}", String(error));
             return;

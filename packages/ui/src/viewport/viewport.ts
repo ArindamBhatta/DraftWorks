@@ -37,7 +37,10 @@ export class Viewport extends HTMLElement {
 
     // No zoom buttons: the wheel zooms, and fit is the TOP face of the view cube.
     private render() {
-        this.append(this.createViewLabel(), this.createViewCube(), this.createUcsIcon());
+        const huds = [this.createViewLabel(), this.createViewCube(), this.createUcsIcon()];
+        // Marked so a host can hide them: the phone viewer has no room for them.
+        for (const hud of huds) hud.setAttribute("data-hud", "");
+        this.append(...huds);
     }
 
     private fitContent() {
