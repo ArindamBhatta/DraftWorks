@@ -36,6 +36,12 @@ export interface DimensionGeometry {
     extensionLines: number[];
     /** Triangles: 3 vertices each. The filled arrowheads. */
     arrows: number[];
+    /**
+     * Linear and aligned only: the two ends of the dimension line, where the heads point.
+     * The distance between them is `value`, which the two origins do not give when a
+     * linear dimension steps from one to the other.
+     */
+    ends?: [XYZ, XYZ];
     /** Where the measurement text is anchored. */
     textPosition: XYZ;
     /**
@@ -365,7 +371,7 @@ function linearGeometry(
     }
     const textPosition = anchor.add(textSide.multiply(verticalTextShift(style)));
 
-    return finish(
+    const geometry = finish(
         dimensionLines,
         extensionLines,
         arrows,
@@ -374,6 +380,7 @@ function linearGeometry(
         label,
         value,
     );
+    return { ...geometry, ends: [q1, q2] };
 }
 
 /**

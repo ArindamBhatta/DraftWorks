@@ -27,6 +27,17 @@ import {
  *   already cast), and closed parts carry `perimeterMm`. See viewer/measure.ts,
  *   pickMessage. `texts` are the drawing's own words inside the picked areas and beside
  *   the beams ("S1 150 THK", "B1 230X450"), so the app can read sizes.
+ *
+ *   Each part also carries its scale check against written dimensions:
+ *   `"scale": { "state", "factor", "checks": [{ "writtenMm", "measuredMm" }, ...] }`.
+ *   - `ok`: `factor` is real size / drawn size, and the part's sizes and points are already
+ *     multiplied by it. `factor` is only there in this state.
+ *   - `notToScale`: the two directions disagree, so the size is wrong. Sent as drawn.
+ *   - `notChecked`: there was no dimension to check against. Sent as drawn.
+ *   `drawnAreaMm2` (areas and openings) or `drawnLengthMm` (beams) is the size before
+ *   correction. The top-level `areaMm2` and `lengthMm` sum the parts as sent, so they are
+ *   only real sizes when every part is `ok`. Points are multiplied from the drawing's
+ *   origin: parts with different factors do not line up with each other.
  */
 export interface HostChannel {
     postMessage(message: string): void;

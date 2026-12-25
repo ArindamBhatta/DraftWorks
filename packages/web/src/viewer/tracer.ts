@@ -1,6 +1,7 @@
 import {
     AsyncController,
     Dimensions,
+    I18n,
     type I18nKeys,
     type IView,
     MeshDataUtils,
@@ -34,6 +35,8 @@ export interface TracerOptions {
      * dimension line, or tapping inside a room. It still snaps when there is a corner.
      */
     free?: boolean;
+    /** More points to snap to, e.g. the ends of dimensions, which have no edges to catch. */
+    snapPoints?: readonly XYZ[];
     /** Replaces the rubber band: what to draw while the finger moves. */
     preview?: (point: XYZ | undefined) => ShapeMeshData[];
     /** Called after every added or removed point. */
@@ -142,12 +145,17 @@ export class Tracer {
             // Only a point on the drawing counts. A tap that caught no line end or
             // crossing would put a corner wherever the fingertip happened to be, and the
             // area would be quietly wrong.
-            if (result.shapes.length === 0 && !this.options.free) {
+            if (result.shapes.length === 0 && result.type !== "feature" && !this.options.free) {
                 PubSub.default.pub("showToast", "toast.civilsite.noCorner");
                 continue;
             }
 
             const point = result.point;
+            // Snap points skip the validator below.
+            if (this.isLast(point)) {
+                PubSub.default.pub("showToast", "toast.civilsite.samePoint");
+                continue;
+            }
             if (shape === "polygon" && this.canClose && this.nearFirst(point)) return [...this.points];
             this.points.push(point);
             this.changed();
@@ -160,6 +168,11 @@ export class Tracer {
         return screenDistance(this.view, xy.x, xy.y, this.points[0]) < CLOSE_PX;
     }
 
+    private isLast(point: XYZ) {
+        const last = this.points.at(-1);
+        return last !== undefined && last.distanceTo(point) <= 1e-9;
+    }
+
     private changed() {
         this.overlay.show(this.points, false, this.options.color);
         this.options.onChange?.(this.points);
@@ -167,10 +180,11 @@ export class Tracer {
 
     private readonly stepData = (): PointSnapData => ({
         dimension: Dimensions.D1D2D3,
-        validator: (point) => {
-            const last = this.points.at(-1);
-            return last === undefined || last.distanceTo(point) > 1e-9;
-        },
+        validator: (point) => !this.isLast(point),
+        featurePoints: this.options.snapPoints?.map((point) => ({
+            point,
+            prompt: I18n.translate("snap.end"),
+        })),
         preview: (point) => this.preview(point),
     });
 

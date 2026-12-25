@@ -2,18 +2,31 @@ import { I18n, type I18nKeys, Logger, PubSub, UnitSetup, type XYZ } from "@draft
 import type { HostChannel } from "../civilSite";
 import { button, el, swatch } from "./dom";
 import {
+    angleBetween,
+    canReuse,
+    correctedPart,
+    distance,
+    extentAlong,
+    factorOf,
     formatArea,
+    formatFactor,
     formatLength,
     netAreaMm2,
     nextNumber,
     type Part,
     type PartSource,
+    type Point2,
+    parseWrittenMm,
     pickMessage,
     pointsToMm,
     polygonPerimeter,
+    reusableScales,
+    type Scale,
+    type ScaleCheck,
+    scaleFrom,
     totalLengthMm,
 } from "./measure";
-import { firstChain, regionAt, visibleTexts } from "./objects";
+import { dimensionEnds, firstChain, regionAt, visibleTexts } from "./objects";
 import { Overlay, OverlayColors } from "./overlay";
 import { tracedAreaMm2 } from "./units";
 import type { Viewer } from "./viewer";
@@ -21,6 +34,28 @@ import type { Viewer } from "./viewer";
 interface Entry {
     part: Part;
     overlay: Overlay;
+    /** Its whole outline as world segments, to show which part is being checked. */
+    outline: number[];
+}
+
+/** A dimension within this many degrees of the wanted direction is in that direction. */
+const DIRECTION_TOLERANCE = 10;
+
+type Line2 = [Point2, Point2];
+
+/** One dimension checked, or why there is none. */
+type Checked = { check: ScaleCheck; line: Line2 } | "none" | "cancel";
+
+/** The points as world segments, as Region.outline has them. */
+function segmentsThrough(points: readonly XYZ[], closed: boolean): number[] {
+    const segments: number[] = [];
+    const count = closed ? points.length : points.length - 1;
+    for (let i = 0; i < count; i++) {
+        const a = points[i];
+        const b = points[(i + 1) % points.length];
+        segments.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+    return segments;
 }
 
 const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
@@ -39,7 +74,8 @@ function colorOf(part: Part): number {
  * them, subtracted ones taken off.
  *
  * In pick mode (`mode=pick`) the same total is CivilSite's pour: beams can be added, and
- * "Use this area" sends it back - see pickMessage.
+ * "Use this area" sends it back - see pickMessage. Each part is first checked against
+ * written dimensions, because a drawing may not be drawn at real size.
  */
 export class AreaPanel {
     private readonly entries: Entry[] = [];
@@ -81,7 +117,7 @@ export class AreaPanel {
                       el(
                           "div",
                           { className: "dw-actions" },
-                          button("civilsite.pick.use", this.send, "dw-primary"),
+                          button("civilsite.pick.use", () => void this.send(), "dw-primary"),
                       ),
                   ]
                 : []),
@@ -205,7 +241,7 @@ export class AreaPanel {
         };
         const overlay = new Overlay(view.document);
         overlay.showSegments(region.outline, colorOf(part));
-        this.entries.push({ part, overlay });
+        this.entries.push({ part, overlay, outline: region.outline });
         this.render();
     }
 
@@ -232,7 +268,7 @@ export class AreaPanel {
         if (!view) return;
         const overlay = new Overlay(view.document);
         overlay.show(points, closed, colorOf(part));
-        this.entries.push({ part, overlay });
+        this.entries.push({ part, overlay, outline: segmentsThrough(points, closed) });
         this.render();
     }
 
@@ -245,7 +281,7 @@ export class AreaPanel {
     }
 
     private render() {
-        const parts = this.entries.map((e) => e.part);
+        const parts = this.entries.map((e) => correctedPart(e.part));
         this.list.replaceChildren();
         if (parts.length === 0) {
             this.list.append(
@@ -254,7 +290,7 @@ export class AreaPanel {
             return;
         }
         for (const entry of this.entries) {
-            const { part } = entry;
+            const part = correctedPart(entry.part);
             const size =
                 part.kind === "beam"
                     ? formatLength(part.lengthMm ?? 0)
@@ -274,6 +310,7 @@ export class AreaPanel {
                     "div",
                     { className: "dw-row" },
                     name,
+                    ...this.scaleState(entry),
                     el("span", { className: "dw-size", textContent: size }),
                     x,
                 ),
@@ -292,6 +329,289 @@ export class AreaPanel {
         }
     }
 
+    /** The row's scale: ×30, Not to scale, Not checked. Tapping it clears the check. */
+    private scaleState(entry: Entry): HTMLElement[] {
+        const { scale } = entry.part;
+        if (!scale) return [];
+        const text =
+            scale.state === "ok"
+                ? formatFactor(scale.factor)
+                : I18n.translate(
+                      scale.state === "notToScale"
+                          ? "civilsite.scale.notToScale"
+                          : "civilsite.scale.notChecked",
+                  );
+        return [
+            el("button", {
+                type: "button",
+                className: `dw-btn dw-scale${scale.state === "ok" ? "" : " dw-danger"}`,
+                textContent: text,
+                onclick: () => {
+                    entry.part.scale = undefined;
+                    this.render();
+                },
+            }),
+        ];
+    }
+
+    // ------------------------------------------------------------ scale check
+
+    /**
+     * Checks every part that has no scale yet. False if the engineer cancelled; the parts
+     * already checked keep their scale.
+     */
+    private async checkScales(): Promise<boolean> {
+        for (const entry of [...this.entries]) {
+            // Filled in meanwhile by "use for all parts".
+            if (entry.part.scale) continue;
+            const copied = await this.askCopy(entry);
+            if (copied === "cancel") return false;
+            if (copied !== "check") {
+                entry.part.scale = copied;
+                this.render();
+                continue;
+            }
+            const scale = await this.checkScale(entry);
+            // Cancelled, or another drawing was opened meanwhile.
+            if (!scale || !this.entries.includes(entry)) return false;
+            entry.part.scale = scale;
+            if (scale.state === "ok") {
+                const all = await this.askSameView(entry);
+                if (all === "cancel") {
+                    this.render();
+                    return false;
+                }
+                if (all === "all") {
+                    for (const other of this.othersFor(entry)) other.part.scale = scale;
+                }
+            }
+            this.render();
+        }
+        return true;
+    }
+
+    /**
+     * Offers the scale of a part already checked, to be copied whole. Two checks of one
+     * view can give 30 and 30.05, and then the corners two slabs share no longer meet -
+     * which is how CivilSite finds their common line. "check" to check this part itself.
+     */
+    private async askCopy(entry: Entry): Promise<Scale | "check" | "cancel"> {
+        const found = reusableScales(
+            entry.part,
+            this.entries.map((e) => e.part),
+        );
+        if (found.length === 0) return "check";
+        const [{ name, scale }] = found;
+        const one = found.length === 1;
+        return this.viewer.ask<Scale | "check" | "cancel">(
+            entry.part.name,
+            one
+                ? I18n.translate("civilsite.scale.sameAs{0}{1}", name, formatFactor(scale.factor))
+                : I18n.translate("civilsite.scale.sameAsWhich"),
+            [
+                ...found.map((f) => ({
+                    ...(one
+                        ? { label: "civilsite.scale.yes" as const, className: "dw-primary" }
+                        : {
+                              label: "civilsite.scale.use{0}{1}" as const,
+                              args: [f.name, formatFactor(f.scale.factor)],
+                          }),
+                    answer: () => f.scale,
+                })),
+                { label: "civilsite.scale.again", answer: () => "check" },
+                { label: "civilsite.cancel", answer: () => "cancel", className: "dw-danger" },
+            ],
+        );
+    }
+
+    /**
+     * The unchecked parts this one's scale can stand for.
+     */
+    private othersFor(entry: Entry): Entry[] {
+        return this.entries.filter((e) => e !== entry && !e.part.scale && canReuse(entry.part, e.part));
+    }
+
+    /** One sheet can hold a plan and an enlarged detail, so this is asked, not assumed. */
+    private async askSameView(entry: Entry): Promise<"all" | "one" | "cancel"> {
+        if (this.othersFor(entry).length === 0) return "one";
+        return this.viewer.ask<"all" | "one" | "cancel">(
+            entry.part.name,
+            I18n.translate("civilsite.scale.sameView"),
+            [
+                { label: "civilsite.scale.all", answer: () => "all" },
+                { label: "civilsite.scale.one", answer: () => "one" },
+                { label: "civilsite.cancel", answer: () => "cancel", className: "dw-danger" },
+            ],
+        );
+    }
+
+    /** One part's scale, with the part highlighted meanwhile. Undefined if cancelled. */
+    private async checkScale(entry: Entry): Promise<Scale | undefined> {
+        const view = this.viewer.view;
+        if (!view) return undefined;
+        const highlight = new Overlay(view.document);
+        highlight.showSegments(entry.outline, OverlayColors.measure);
+        try {
+            while (true) {
+                const scale = await this.checkOnce(entry);
+                if (scale !== "again") return scale;
+            }
+        } finally {
+            highlight.clear();
+        }
+    }
+
+    private async checkOnce(entry: Entry): Promise<Scale | "again" | undefined> {
+        const { part } = entry;
+        const beam = part.kind === "beam";
+        const wanted = beam ? 1 : 2;
+        const checks: ScaleCheck[] = [];
+        let first: Line2 | undefined;
+        while (checks.length < wanted) {
+            const checked = await this.checkDimension(part, first);
+            if (checked === "cancel") return undefined;
+            if (checked === "none") return { state: "notChecked", checks };
+            checks.push(checked.check);
+            first ??= checked.line;
+        }
+        const scale = scaleFrom(checks);
+        if (!scale || !first) return "again";
+
+        const again = { label: "civilsite.scale.again" as const, answer: () => "again" as const };
+        const cancel = {
+            label: "civilsite.cancel" as const,
+            answer: () => "cancel" as const,
+            className: "dw-danger",
+        };
+        const answer =
+            scale.state === "ok"
+                ? await this.viewer.ask<"use" | "again" | "cancel">(
+                      `${part.name}: ${I18n.translate(
+                          "civilsite.scale.confirm{0}{1}",
+                          formatFactor(scale.factor),
+                          this.realSize(entry, scale, first),
+                      )}`,
+                      I18n.translate("civilsite.scale.isReal"),
+                      [
+                          { label: "civilsite.scale.yes", answer: () => "use", className: "dw-primary" },
+                          again,
+                          cancel,
+                      ],
+                  )
+                : await this.viewer.ask<"use" | "again" | "cancel">(
+                      part.name,
+                      I18n.translate("civilsite.scale.bad"),
+                      [
+                          { ...again, className: "dw-primary" },
+                          { label: "civilsite.scale.sendAnyway", answer: () => "use" },
+                          cancel,
+                      ],
+                  );
+        if (answer === "cancel") return undefined;
+        return answer === "again" ? "again" : scale;
+    }
+
+    /** "6.00 m × 4.50 m, 27.00 m²", or a beam's "6.00 m". Along the checked dimension. */
+    private realSize(entry: Entry, scale: Scale, along: Line2): string {
+        const part = correctedPart({ ...entry.part, scale });
+        if (part.kind === "beam") return formatLength(part.lengthMm ?? 0);
+        const k = UnitSetup.millimetresPerUnit() * factorOf(part);
+        const points: Point2[] = [];
+        for (let i = 0; i + 2 < entry.outline.length; i += 3) {
+            points.push([entry.outline[i], entry.outline[i + 1]]);
+        }
+        const [length, width] = extentAlong(points, along);
+        return `${formatLength(length * k)} × ${formatLength(width * k)}, ${formatArea(part.areaMm2 ?? 0)}`;
+    }
+
+    /**
+     * Two taps on a written dimension, then its number. `first` is the dimension already
+     * checked: this one has to be across it. A beam's has to be along the beam.
+     */
+    private async checkDimension(part: Part, first: Line2 | undefined): Promise<Checked> {
+        const tip: I18nKeys =
+            part.kind === "beam"
+                ? "civilsite.scale.beam{0}"
+                : first
+                  ? "civilsite.scale.second{0}"
+                  : "civilsite.scale.first{0}";
+        const document = this.viewer.view?.document;
+        const snapPoints = document ? dimensionEnds(document) : [];
+        while (true) {
+            let none = false;
+            const traced = await this.viewer.trace({
+                shape: "line",
+                color: OverlayColors.measure,
+                tip: "civilsite.tip.point1",
+                snapPoints,
+                value: () => I18n.translate(tip, part.name),
+                extra: (tracer) => [
+                    button("civilsite.scale.none", () => {
+                        none = true;
+                        tracer.cancel();
+                    }),
+                ],
+            });
+            if (none) return "none";
+            if (!traced || traced.points.length !== 2) return "cancel";
+            const [a, b] = pointsToMm(
+                traced.points.map((p) => [p.x, p.y]),
+                UnitSetup.millimetresPerUnit(),
+            );
+            const line: Line2 = [a, b];
+            const measuredMm = distance(a, b);
+            if (measuredMm <= 0) {
+                PubSub.default.pub("showToast", "toast.civilsite.samePoint");
+                continue;
+            }
+            const wrong = wrongDirection(part, first, line);
+            if (wrong) {
+                PubSub.default.pub("showToast", wrong);
+                continue;
+            }
+            const writtenMm = await this.askWritten(part, traced.points);
+            return writtenMm === "cancel" ? "cancel" : { check: { writtenMm, measuredMm }, line };
+        }
+    }
+
+    /** The number on the drawing. Never pre-filled: it has to be read, not agreed with. */
+    private async askWritten(part: Part, ends: XYZ[]): Promise<number | "cancel"> {
+        const view = this.viewer.view;
+        if (!view) return "cancel";
+        const mark = new Overlay(view.document);
+        mark.show(ends, false, OverlayColors.measure);
+        const input = el("input", {
+            type: "text",
+            inputMode: "decimal",
+            autocomplete: "off",
+            className: "dw-input",
+            placeholder: "mm",
+        });
+        try {
+            return await this.viewer.ask<number | "cancel">(
+                part.name,
+                I18n.translate("civilsite.scale.written"),
+                [
+                    {
+                        label: "civilsite.scale.ok",
+                        className: "dw-primary",
+                        answer: () => {
+                            const mm = parseWrittenMm(input.value);
+                            if (mm === undefined) {
+                                PubSub.default.pub("showToast", "toast.civilsite.scaleNumber");
+                            }
+                            return mm;
+                        },
+                    },
+                    { label: "civilsite.cancel", answer: () => "cancel", className: "dw-danger" },
+                ],
+                input,
+            );
+        } finally {
+            mark.clear();
+        }
+    }
+
     /** The drawing's texts and where they are, so the pick can take its own. */
     private drawingTexts() {
         const document = this.viewer.view?.document;
@@ -303,15 +623,36 @@ export class AreaPanel {
         }));
     }
 
-    private readonly send = () => {
-        const parts = this.entries.map((e) => e.part);
-        if (parts.length === 0) {
+    private readonly send = async () => {
+        if (this.viewer.busy) return;
+        if (this.entries.length === 0) {
             PubSub.default.pub("showToast", "toast.civilsite.nothingPicked");
             return;
         }
+        if (this.entries.some((e) => !e.part.scale)) {
+            const checked = await this.viewer.run(() => this.checkScales());
+            if (!checked) return;
+        }
+        const parts = this.entries.map((e) => e.part);
         const message = JSON.stringify(pickMessage(parts, this.drawingTexts()));
         if (this.channel) this.channel.postMessage(message);
         else Logger.info(`pick (no CivilSite channel): ${message}`);
         PubSub.default.pub("showToast", "toast.civilsite.sent");
     };
+}
+
+/** What to say if the dimension runs the wrong way; undefined if it is fine. */
+function wrongDirection(part: Part, first: Line2 | undefined, line: Line2): I18nKeys | undefined {
+    if (part.kind === "beam") {
+        const [start, end] = [part.points[0], part.points.at(-1)];
+        if (!start || !end) return undefined;
+        // A bent or curved beam has no one direction to hold the dimension to.
+        if (distance(start, end) < (part.lengthMm ?? 0) * 0.99) return undefined;
+        return angleBetween([start, end], line) > DIRECTION_TOLERANCE
+            ? "toast.civilsite.scaleAlongBeam"
+            : undefined;
+    }
+    return first && angleBetween(first, line) < 90 - DIRECTION_TOLERANCE
+        ? "toast.civilsite.scaleOtherWay"
+        : undefined;
 }

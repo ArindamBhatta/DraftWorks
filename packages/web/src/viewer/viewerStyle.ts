@@ -98,6 +98,26 @@ html.dw-viewer chili3d-main-window {
 }
 .dw-bottom .dw-tip { flex: 1 1 100%; color: #b0b8c0; font-size: 14px; }
 .dw-bottom .dw-btn { flex: 1 1 0; }
+/* A question: its text always shows, and typing happens above the keyboard. */
+.dw-bottom.dw-top {
+    top: 0;
+    bottom: auto;
+    padding: calc(8px + env(safe-area-inset-top)) 8px 8px;
+}
+.dw-input {
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    font: 600 18px system-ui, sans-serif;
+    color: #fff;
+    background: #14171a;
+    border: 1px solid #3a4048;
+    border-radius: 0;
+    user-select: text;
+    -webkit-user-select: text;
+}
 
 .dw-panel {
     left: 0;
@@ -127,6 +147,7 @@ html.dw-viewer chili3d-main-window {
 .dw-row .dw-sub { color: #b0b8c0; font-size: 12px; }
 .dw-row .dw-size { font-variant-numeric: tabular-nums; padding: 0 8px; }
 .dw-row .dw-x { min-width: 44px; padding: 0; }
+.dw-row .dw-scale { padding: 0 8px; font-size: 12px; }
 .dw-swatch { width: 12px; height: 12px; display: inline-block; }
 .dw-row.dw-total { font-weight: 700; padding-right: 52px; }
 .dw-empty { padding: 12px; color: #b0b8c0; }
@@ -157,6 +178,10 @@ html.dw-viewer chili3d-main-window {
     .dw-bottom .dw-text { flex: 1 1 auto; }
     .dw-bottom .dw-tip { display: none; }
     .dw-bottom .dw-btn { flex: 0 0 auto; min-width: 110px; }
+    .dw-bottom.dw-ask { flex-wrap: wrap; }
+    .dw-bottom.dw-ask .dw-tip { display: block; }
+    .dw-bottom.dw-top { padding: calc(4px + env(safe-area-inset-top)) 8px 4px; }
+    .dw-input { flex: 1 1 0; }
     .dw-panel { max-height: 70vh; }
 }
 

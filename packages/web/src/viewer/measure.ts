@@ -79,6 +79,124 @@ export interface Part {
     perimeterMm?: number;
     lengthMm?: number;
     points: [number, number][];
+    /** The scale check, in pick mode. The sizes above stay as drawn: see correctedPart. */
+    scale?: Scale;
+}
+
+/** A written dimension against the same distance on the drawing. */
+export interface ScaleCheck {
+    writtenMm: number;
+    measuredMm: number;
+}
+
+/**
+ * Whether a part is drawn at real size. `ok`: its checks agree, and `factor` turns the
+ * drawn size into the real one. `notToScale`: they disagree, so no factor is right.
+ */
+export type Scale =
+    | { state: "ok"; factor: number; checks: ScaleCheck[] }
+    | { state: "notToScale" | "notChecked"; checks: ScaleCheck[] };
+
+/** Checks this close agree, and a factor this close to 1 is 1. */
+const SCALE_TOLERANCE = 0.005;
+
+/**
+ * The scale the checks give: factor = written / measured, averaged. Undefined if there
+ * are none, or if a size is not a number above zero (two taps on one point).
+ */
+export function scaleFrom(checks: readonly ScaleCheck[]): Scale | undefined {
+    const valid = (mm: number) => Number.isFinite(mm) && mm > 0;
+    if (checks.length === 0 || !checks.every((c) => valid(c.writtenMm) && valid(c.measuredMm))) {
+        return undefined;
+    }
+    const factors = checks.map((c) => c.writtenMm / c.measuredMm);
+    const average = factors.reduce((sum, f) => sum + f, 0) / factors.length;
+    const spread = (Math.max(...factors) - Math.min(...factors)) / average;
+    // The hair on top keeps exactly 0.5% inside, whatever the floating point does.
+    const tolerance = SCALE_TOLERANCE + 1e-9;
+    if (spread > tolerance) return { state: "notToScale", checks: [...checks] };
+    const factor = Math.abs(average - 1) <= tolerance ? 1 : average;
+    return { state: "ok", factor, checks: [...checks] };
+}
+
+/** The number typed for a written dimension: "6000", "6,000". Undefined if not above zero. */
+export function parseWrittenMm(text: string): number | undefined {
+    const typed = text.trim();
+    // Commas only as thousands (6,000 or 1,20,000): "6,5" could mean 6.5, so it is refused.
+    if (!/^(\d+|\d{1,3}(,\d{2,3})*,\d{3})(\.\d+)?$/.test(typed)) return undefined;
+    const value = Number(typed.replaceAll(",", ""));
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/** The angle between two lines, 0 to 90 degrees, whichever way each was tapped. */
+export function angleBetween(a: readonly [Point2, Point2], b: readonly [Point2, Point2]): number {
+    const [ax, ay] = [a[1][0] - a[0][0], a[1][1] - a[0][1]];
+    const [bx, by] = [b[1][0] - b[0][0], b[1][1] - b[0][1]];
+    return (Math.atan2(Math.abs(ax * by - ay * bx), Math.abs(ax * bx + ay * by)) * 180) / Math.PI;
+}
+
+/** How big the points are along a line, and across it. */
+export function extentAlong(points: readonly Point2[], line: readonly [Point2, Point2]): [number, number] {
+    const length = distance(line[0], line[1]);
+    if (points.length === 0 || length === 0) return [0, 0];
+    const ux = (line[1][0] - line[0][0]) / length;
+    const uy = (line[1][1] - line[0][1]) / length;
+    const size = (of: (p: Point2) => number) => {
+        let min = Number.POSITIVE_INFINITY;
+        let max = Number.NEGATIVE_INFINITY;
+        for (const p of points) {
+            const v = of(p);
+            min = Math.min(min, v);
+            max = Math.max(max, v);
+        }
+        return max - min;
+    };
+    return [size(([x, y]) => x * ux + y * uy), size(([x, y]) => y * ux - x * uy)];
+}
+
+/**
+ * Whether `from`'s check can stand for `to`. A beam is checked in one direction only,
+ * which says nothing about an area's other direction.
+ */
+export function canReuse(from: Part, to: Part): boolean {
+    return from.kind !== "beam" || to.kind === "beam";
+}
+
+/** The `ok` scales `part` may copy, one per factor, each with the first part that has it. */
+export function reusableScales(
+    part: Part,
+    parts: readonly Part[],
+): { name: string; scale: Extract<Scale, { state: "ok" }> }[] {
+    const found = new Map<number, { name: string; scale: Extract<Scale, { state: "ok" }> }>();
+    for (const other of parts) {
+        const { name, scale } = other;
+        if (other === part || scale?.state !== "ok" || !canReuse(other, part)) continue;
+        if (!found.has(scale.factor)) found.set(scale.factor, { name, scale });
+    }
+    return [...found.values()];
+}
+
+/** What a part's drawn sizes are multiplied by: 1 unless its scale is known. */
+export function factorOf(part: Part): number {
+    return part.scale?.state === "ok" ? part.scale.factor : 1;
+}
+
+/** The part at its real size; as drawn if its scale is not known. */
+export function correctedPart(part: Part): Part {
+    const f = factorOf(part);
+    if (f === 1) return part;
+    return {
+        ...part,
+        ...(part.areaMm2 === undefined ? {} : { areaMm2: part.areaMm2 * f * f }),
+        ...(part.perimeterMm === undefined ? {} : { perimeterMm: part.perimeterMm * f }),
+        ...(part.lengthMm === undefined ? {} : { lengthMm: part.lengthMm * f }),
+        points: part.points.map(([x, y]) => [x * f, y * f]),
+    };
+}
+
+/** "×30", "×0.2" */
+export function formatFactor(factor: number): string {
+    return `×${factor >= 1000 ? Math.round(factor) : Number(factor.toPrecision(4))}`;
 }
 
 /** Areas minus openings. */
@@ -115,7 +233,7 @@ export interface DrawingText {
     point: Point2;
 }
 
-/** A beam's size is written beside its line, not on it: this far still counts. */
+/** A beam's size is written beside its line, not on it: this far still counts, at real size. */
 const BEAM_TEXT_REACH_MM = 1000;
 
 /** What CivilSite reads at most. */
@@ -145,6 +263,8 @@ function distanceToSegment(a: Point2, b: Point2, p: Point2): number {
  * The texts that belong to the pick, such as "S1 150 THK" or "B1 230X450": those inside
  * an area (but not inside an opening) and those beside a beam. Each text once, on one
  * line; long notes are left out.
+ *
+ * Texts are where the drawing has them, so `parts` must be as drawn, not corrected.
  */
 export function textsInPick(texts: readonly DrawingText[], parts: readonly Part[]): string[] {
     const belongs = (point: Point2) =>
@@ -153,7 +273,7 @@ export function textsInPick(texts: readonly DrawingText[], parts: readonly Part[
                 part.kind === "beam" &&
                 part.points.length > 1 &&
                 distanceToSegment(part.points[0], part.points[part.points.length - 1], point) <=
-                    BEAM_TEXT_REACH_MM,
+                    BEAM_TEXT_REACH_MM / factorOf(part),
         ) ||
         (parts.some((part) => part.kind === "area" && insidePolygon(part.points, point)) &&
             !parts.some((part) => part.kind === "opening" && insidePolygon(part.points, point)));
@@ -170,22 +290,51 @@ export function textsInPick(texts: readonly DrawingText[], parts: readonly Part[
  * The one message "Use this area" sends. `areaMm2`, `lengthMm` and `count` mean what
  * they always did, so an older CivilSite still reads it. Each part carries its
  * `source` too: a `hatch` part is concrete already cast.
+ *
+ * `parts` come as drawn. Each goes out at its real size if its scale check is `ok`, else
+ * as drawn, with `scale` saying which and `drawnAreaMm2` or `drawnLengthMm` keeping the
+ * size before correction.
  */
 export function pickMessage(parts: readonly Part[], texts: readonly DrawingText[] = []) {
+    const corrected = parts.map(correctedPart);
     return {
         type: "pick" as const,
-        areaMm2: round(netAreaMm2(parts)),
-        lengthMm: round(totalLengthMm(parts)),
+        areaMm2: round(netAreaMm2(corrected)),
+        lengthMm: round(totalLengthMm(corrected)),
         count: parts.length,
+        // By the parts as drawn: the texts have not moved.
         texts: textsInPick(texts, parts),
-        parts: parts.map((part) => ({
+        parts: corrected.map((part, i) => ({
             ...part,
             ...(part.areaMm2 === undefined ? {} : { areaMm2: round(part.areaMm2) }),
             ...(part.perimeterMm === undefined ? {} : { perimeterMm: round(part.perimeterMm) }),
             ...(part.lengthMm === undefined ? {} : { lengthMm: round(part.lengthMm) }),
             points: part.points.map(([x, y]) => [round(x), round(y)] as [number, number]),
+            scale: scaleMessage(part.scale),
+            ...drawnSize(parts[i]),
         })),
     };
+}
+
+function scaleMessage(scale: Scale = { state: "notChecked", checks: [] }): Scale {
+    const checks = scale.checks.map((c) => ({
+        writtenMm: tidy(c.writtenMm),
+        measuredMm: tidy(c.measuredMm),
+    }));
+    return scale.state === "ok"
+        ? { state: scale.state, factor: tidy(scale.factor), checks }
+        : { state: scale.state, checks };
+}
+
+function drawnSize(part: Part): { drawnAreaMm2?: number; drawnLengthMm?: number } {
+    if (part.kind === "beam")
+        return part.lengthMm === undefined ? {} : { drawnLengthMm: tidy(part.lengthMm) };
+    return part.areaMm2 === undefined ? {} : { drawnAreaMm2: tidy(part.areaMm2) };
+}
+
+/** Ten digits: a drawn size can be tiny (a file in metres read as mm), so not to 0.01. */
+function tidy(value: number): number {
+    return Number(value.toPrecision(10));
 }
 
 /** To 0.01 mm: far finer than a drawing is read, and no 5999.999999999999 in the message. */
