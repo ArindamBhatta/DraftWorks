@@ -56,6 +56,7 @@ interface KnownRevision {
  */
 export class SupabaseCloud implements ICloud, IAutosaveRemote {
     #user: CloudUser | undefined;
+    #justSignedIn = false;
     #client: Promise<SupabaseClient> | undefined;
 
     constructor(
@@ -67,6 +68,10 @@ export class SupabaseCloud implements ICloud, IAutosaveRemote {
 
     get user(): CloudUser | undefined {
         return this.#user;
+    }
+
+    get justSignedIn(): boolean {
+        return this.#justSignedIn;
     }
 
     get account(): string | undefined {
@@ -82,8 +87,8 @@ export class SupabaseCloud implements ICloud, IAutosaveRemote {
      * Loads nothing when there is neither, so people who never sign in never pay for it.
      */
     async start(): Promise<void> {
-        const returning = new URLSearchParams(window.location.search).has("code");
-        if (!returning && localStorage.getItem(SESSION_KEY) === null) return;
+        this.#justSignedIn = new URLSearchParams(window.location.search).has("code");
+        if (!this.#justSignedIn && localStorage.getItem(SESSION_KEY) === null) return;
         await this.client();
     }
 
@@ -182,6 +187,7 @@ export class SupabaseCloud implements ICloud, IAutosaveRemote {
 
         await this.remember(id, { account, revision });
         if (current.data) await this.removeFile(client, current.data.path);
+        else PubSub.default.pub("cloudDrawingAdded");
     }
 
     /** A file left behind takes up space but is never read, so failing to remove it is not an error. */

@@ -1,7 +1,9 @@
 import {
     AutosaveService,
     type CloudDrawing,
+    type CloudUser,
     command,
+    drawingCountText,
     getCloud,
     I18n,
     type I18nKeys,
@@ -45,10 +47,52 @@ export class CloudDrawings implements ICommand {
             PubSub.default.pub("showToast", "cloud.error.list");
             return;
         }
-        PubSub.default.pub("showDialog", "cloud.list.title", listContent(app, cloud, drawings), [
-            { content: "common.close" },
-        ]);
+        showDrawings(app, cloud, drawings);
     }
+}
+
+/**
+ * Shows the user's cloud drawings at start-up, when that is what they are likely to want:
+ * they have just signed in, or they would otherwise be looking at a blank drawing. Anyone
+ * else is back in their last drawing and gets to the list from the ribbon.
+ */
+export async function offerCloudDrawings(app: IApplication): Promise<void> {
+    const cloud = getCloud();
+    if (!cloud) return;
+    // Never settles for someone who is not signed in: signing in reloads the page.
+    if (!cloud.user) await userSignedIn();
+
+    let drawings: CloudDrawing[];
+    try {
+        drawings = await cloud.list();
+    } catch (error) {
+        Logger.warn("could not list the cloud drawings", error);
+        // Only someone who just signed in is waiting for something to happen.
+        if (cloud.justSignedIn) PubSub.default.pub("showToast", "cloud.error.list");
+        return;
+    }
+
+    // The network can be slow enough for the user to have started drawing.
+    if (app.executingCommand) return;
+    const isBlank = !app.activeView?.document.modelManager.rootNode.size();
+    if (cloud.justSignedIn || (isBlank && drawings.length > 0)) showDrawings(app, cloud, drawings);
+}
+
+function userSignedIn(): Promise<void> {
+    return new Promise((resolve) => {
+        const onChanged = (user: CloudUser | undefined) => {
+            if (!user) return;
+            PubSub.default.remove("cloudUserChanged", onChanged);
+            resolve();
+        };
+        PubSub.default.sub("cloudUserChanged", onChanged);
+    });
+}
+
+function showDrawings(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]) {
+    PubSub.default.pub("showDialog", "cloud.list.title", listContent(app, cloud, drawings), [
+        { content: "common.close" },
+    ]);
 }
 
 /** Asks which copy to keep when this drawing was changed on another device. */
@@ -97,6 +141,40 @@ function choice(label: I18nKeys, onChosen: () => unknown): HTMLButtonElement {
 const closeDialog = (element: HTMLElement) => element.closest("dialog")?.remove();
 
 function listContent(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]): HTMLElement {
+    const results = div({ className: style.results }, ...listResults(app, cloud, drawings));
+    // Drawings made before signing in are uploaded right after it, with this already open.
+    const refresh = async () => {
+        if (!results.isConnected) {
+            PubSub.default.remove("cloudDrawingAdded", refresh);
+            return;
+        }
+        try {
+            results.replaceChildren(...listResults(app, cloud, await cloud.list()));
+        } catch (error) {
+            Logger.warn("could not refresh the cloud drawings", error);
+        }
+    };
+    PubSub.default.sub("cloudDrawingAdded", refresh);
+
+    return div(
+        { className: style.root },
+        div(
+            { className: style.account },
+            span({ textContent: I18n.translate("cloud.list.account:{0}", cloud.user?.name ?? "") }),
+            choice("cloud.signOut", () =>
+                cloud.signOut().catch((error) => Logger.warn("could not sign out", error)),
+            ),
+        ),
+        results,
+    );
+}
+
+/** How many drawings there are, and a row to open each. */
+function listResults(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]): HTMLElement[] {
+    if (drawings.length === 0) {
+        return [p({ className: style.text, textContent: I18n.translate("cloud.list.empty") })];
+    }
+
     const rows = drawings.map((drawing) => {
         const row = button(
             {
@@ -113,19 +191,10 @@ function listContent(app: IApplication, cloud: ICloud, drawings: CloudDrawing[])
         return row;
     });
 
-    return div(
-        { className: style.root },
-        div(
-            { className: style.account },
-            span({ textContent: I18n.translate("cloud.list.account:{0}", cloud.user?.name ?? "") }),
-            choice("cloud.signOut", () =>
-                cloud.signOut().catch((error) => Logger.warn("could not sign out", error)),
-            ),
-        ),
-        rows.length > 0
-            ? div({ className: style.list }, ...rows)
-            : p({ className: style.text, textContent: I18n.translate("cloud.list.empty") }),
-    );
+    return [
+        p({ className: style.count, textContent: drawingCountText(drawings.length) }),
+        div({ className: style.list }, ...rows),
+    ];
 }
 
 async function mayReplaceLocal({ id, name }: CloudDrawing): Promise<boolean> {

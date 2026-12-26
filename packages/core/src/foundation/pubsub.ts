@@ -43,6 +43,8 @@ export interface PubSubEventMap {
     activeViewChanged: (view: IView | undefined) => void;
     /** Somebody signed in to the cloud, or out of it (undefined). See ICloud. */
     cloudUserChanged: (user: CloudUser | undefined) => void;
+    /** This browser added a drawing to the user's cloud. Not published for later uploads of it. */
+    cloudDrawingAdded: () => void;
     clearFloatTip: () => void;
     clearInput: () => void;
     clearDynamicInput: () => void;

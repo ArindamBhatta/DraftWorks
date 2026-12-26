@@ -1,3 +1,4 @@
+import { I18n } from "../i18n";
 import type { Serialized } from "../serialize";
 
 export interface CloudUser {
@@ -33,12 +34,19 @@ export interface FetchedDrawing {
  */
 export interface ICloud {
     readonly user: CloudUser | undefined;
+    /** Whether this page was opened by Google sending the user back from signing in. */
+    readonly justSignedIn: boolean;
     /** Leaves the page for Google's; the app starts again, signed in, on the way back. */
     signIn(): Promise<void>;
     signOut(): Promise<void>;
     /** The user's drawings, newest first. */
     list(): Promise<CloudDrawing[]>;
     fetch(id: string): Promise<FetchedDrawing>;
+}
+
+/** "3 drawings", as the ribbon and the list both say it. */
+export function drawingCountText(count: number): string {
+    return count === 1 ? I18n.translate("cloud.count.one") : I18n.translate("cloud.count.many:{0}", count);
 }
 
 let cloud: ICloud | undefined;

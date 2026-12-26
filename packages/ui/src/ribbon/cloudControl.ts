@@ -1,9 +1,9 @@
-import { type CloudUser, getCloud, I18n, PubSub } from "@draftworks/core";
+import { type CloudUser, drawingCountText, getCloud, I18n, Logger, PubSub } from "@draftworks/core";
 import { img, span, svg } from "@draftworks/element";
 import style from "./cloudControl.module.css";
 
 /**
- * Who is signed in to the cloud, beside the Autosave readout. Clicking it signs in, or
+ * Who is signed in to the cloud and how many drawings they have there, beside the Autosave readout. Clicking it signs in, or
  * opens the list of the user's cloud drawings - see the doc.cloud command.
  */
 export class CloudControl extends HTMLElement {
@@ -28,12 +28,14 @@ export class CloudControl extends HTMLElement {
 
     connectedCallback() {
         PubSub.default.sub("cloudUserChanged", this.render);
+        PubSub.default.sub("cloudDrawingAdded", this.showCount);
         this.hidden = getCloud() === undefined;
         this.render(getCloud()?.user);
     }
 
     disconnectedCallback() {
         PubSub.default.remove("cloudUserChanged", this.render);
+        PubSub.default.remove("cloudDrawingAdded", this.showCount);
     }
 
     /** The user's picture, or the plain icon when there is none or it will not load. */
@@ -48,10 +50,25 @@ export class CloudControl extends HTMLElement {
         this.showPicture(user?.picture);
         if (user) {
             this.state.textContent = user.name;
-            this.title = I18n.translate("cloud.list.account:{0}", user.name);
+            this.title = I18n.translate("cloud.control.open:{0}", user.name);
+            void this.showCount();
         } else {
             this.state.textContent = I18n.translate("cloud.control.signIn");
             this.title = I18n.translate("cloud.control.explain");
+        }
+    };
+
+    /** Puts the number of drawings where the name was. Without a connection the name stays. */
+    private readonly showCount = async () => {
+        const cloud = getCloud();
+        const user = cloud?.user;
+        if (!cloud || !user) return;
+        try {
+            const { length } = await cloud.list();
+            // They may have signed out while the list was on its way.
+            if (cloud.user === user) this.state.textContent = drawingCountText(length);
+        } catch (error) {
+            Logger.warn("could not count the cloud drawings", error);
         }
     };
 }

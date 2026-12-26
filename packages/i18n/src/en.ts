@@ -303,8 +303,11 @@ export default {
         "cloud.conflict.useCloud": "Use the cloud copy",
         "cloud.control.explain":
             "Sign in with Google to keep your drawings in the cloud and open them on any device.",
+        "cloud.control.open:{0}": "Signed in as {0}. Click to see and open your drawings.",
         "cloud.control.signIn": "Sign in",
         "cloud.control.title": "Cloud",
+        "cloud.count.many:{0}": "{0} drawings",
+        "cloud.count.one": "1 drawing",
         "cloud.error.list": "Couldn't load your cloud drawings. Check your connection and try again.",
         "cloud.error.open:{0}": "Couldn't open {0} from the cloud",
         "cloud.error.signIn": "Couldn't start Google sign-in. Check your connection and try again.",
