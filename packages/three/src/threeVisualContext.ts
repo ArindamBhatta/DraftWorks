@@ -23,6 +23,7 @@ import {
     type MeshOption,
     type NodeRecord,
     NodeUtils,
+    PubSub,
     RefSegmentAnnotation,
     type ShapeMeshData,
     type ShapeNode,
@@ -89,7 +90,30 @@ export class ThreeVisualContext implements IVisualContext {
         const layers = visual.document.modelManager.layers;
         layers.onCollectionChanged(this.onLayerCollectionChanged);
         layers.forEach((x) => x.onPropertyChanged(this.onLayerPropertyChanged));
+        PubSub.default.sub("drawingSetupChanged", this.onDrawingSetupChanged);
     }
+
+    private redrawQueued = false;
+
+    /**
+     * Redraws the dimensions when the units or styles they are written in change. Once per
+     * batch: an import or a dialog changes several settings in a row.
+     */
+    private readonly onDrawingSetupChanged = () => {
+        const { document } = this.visual;
+        if (this.redrawQueued || document.application.activeView?.document !== document) return;
+        this.redrawQueued = true;
+        queueMicrotask(() => {
+            this.redrawQueued = false;
+            this._NodeVisualMap.forEach((visualObject, node) => {
+                if (!(visualObject instanceof ThreeDimension)) return;
+                visualObject.rebuild();
+                // Rebuilding shows it, whatever its layer says.
+                this.applyLayerStyling(node, visualObject);
+            });
+            this.visual.update();
+        });
+    };
 
     private get modelManager() {
         return this.visual.document.modelManager;
@@ -237,6 +261,7 @@ export class ThreeVisualContext implements IVisualContext {
     }
 
     dispose() {
+        PubSub.default.remove("drawingSetupChanged", this.onDrawingSetupChanged);
         this.visualShapes.traverse((x) => {
             if (isDisposable(x)) x.dispose();
         });

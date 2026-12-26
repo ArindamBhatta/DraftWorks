@@ -1,5 +1,6 @@
 import {
     CurveUtils,
+    DimensionAnnotation,
     GeometryNode,
     type ICircle,
     type IDocument,
@@ -142,6 +143,37 @@ export function visibleTexts(document: IDocument): TextAnnotation[] {
         (n): n is TextAnnotation =>
             n instanceof TextAnnotation && n.visible && n.parentVisible && !hiddenLayers.has(n.layerId),
     );
+}
+
+/** More slant than this and a linear dimension is not trusted - see dimensionEnds. */
+const MAX_SLANT = Math.sin((5 * Math.PI) / 180);
+
+/**
+ * The two ends of every visible linear and aligned dimension's line, in world
+ * coordinates. Dimensions have no edges, so object snap does not see them.
+ *
+ * A linear dimension whose origins are slanted to its line is left out. The importer does
+ * not keep a rotated dimension's angle and lays it flat, so its line can be shorter than
+ * what was measured - by the same factor both ways on a slab turned 45°, which would then
+ * pass the scale check with a wrong factor.
+ */
+export function dimensionEnds(document: IDocument): XYZ[] {
+    const nodes: INode[] = [];
+    NodeUtils.nodeOrChildrenAppendToNodes(nodes, document.modelManager.rootNode);
+    const hiddenLayers = new Set(document.modelManager.layers.filter((l) => !l.visible).map((l) => l.id));
+    return nodes.flatMap((n) => {
+        if (!(n instanceof DimensionAnnotation) || !n.visible || !n.parentVisible) return [];
+        if (hiddenLayers.has(n.layerId)) return [];
+        const ends = n.geometry()?.ends;
+        return ends && !isSlanted(n.startPoint, n.endPoint, ends) ? ends : [];
+    });
+}
+
+/** Whether the line between the origins is turned away from the dimension line. */
+export function isSlanted(start: XYZ, end: XYZ, ends: readonly [XYZ, XYZ]): boolean {
+    const span = end.sub(start);
+    const line = ends[1].sub(ends[0]);
+    return span.cross(line).length() > MAX_SLANT * span.length() * line.length();
 }
 
 /** Faces always; wires and edges (a circle, an ellipse) when they close. */

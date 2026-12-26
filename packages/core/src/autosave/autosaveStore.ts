@@ -68,16 +68,38 @@ export class AutosaveStore {
     }
 
     /** Remember that `id` has local changes the remote has not accepted yet. */
-    async enqueueSync(id: string, savedAt: number): Promise<void> {
-        await this.storage.put(Constants.DBName, Constants.SyncQueueTable, id, { id, savedAt });
+    async enqueueSync(id: string, savedAt: number, account?: string): Promise<void> {
+        await this.storage.put(Constants.DBName, Constants.SyncQueueTable, id, { id, savedAt, account });
     }
 
     async dequeueSync(id: string): Promise<void> {
         await this.storage.delete(Constants.DBName, Constants.SyncQueueTable, id);
     }
 
-    async isQueued(id: string): Promise<boolean> {
-        return (await this.storage.get(Constants.DBName, Constants.SyncQueueTable, id)) !== undefined;
+    /**
+     * Whether `id` is waiting to go to `account`. One queued while nobody was signed in is
+     * waiting for whoever signs in next; one queued under another account is not.
+     */
+    async isQueued(id: string, account?: string): Promise<boolean> {
+        const entry: QueuedSync | undefined = await this.storage.get(
+            Constants.DBName,
+            Constants.SyncQueueTable,
+            id,
+        );
+        return entry !== undefined && isFor(entry, account);
+    }
+
+    /** Every drawing waiting to go to `account`, open or not. */
+    async queued(account?: string): Promise<string[]> {
+        const entries = new Map<string, QueuedSync>();
+        for (let page = 0; ; page++) {
+            const before = entries.size;
+            const rows = await this.storage.page(Constants.DBName, Constants.SyncQueueTable, page);
+            for (const row of rows as QueuedSync[]) entries.set(row.id, row);
+            // Nothing new means the last page has been read.
+            if (entries.size === before) break;
+        }
+        return [...entries.values()].filter((entry) => isFor(entry, account)).map((entry) => entry.id);
     }
 
     /**
@@ -88,6 +110,16 @@ export class AutosaveStore {
         return this.#lastGood ?? (await this.storage.get(Constants.DBName, Constants.DocumentTable, id));
     }
 }
+
+/** A row of the sync queue. Rows from before accounts existed have none. */
+interface QueuedSync {
+    id: string;
+    savedAt: number;
+    account?: string;
+}
+
+const isFor = (entry: QueuedSync, account?: string) =>
+    entry.account === undefined || entry.account === account;
 
 /** A row of the recents table, as `Document.save` and `AutosaveStore.touchRecent` write it. */
 export interface RecentDocument {

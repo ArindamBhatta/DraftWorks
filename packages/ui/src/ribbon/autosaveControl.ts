@@ -20,7 +20,8 @@ import style from "./autosaveControl.module.css";
  * see a Save button will look for one before they trust that. So this sits where that
  * button used to be and says the quiet part out loud: the word "Autosave", and what it
  * has done with the drawing just now. It is a readout, not a switch; there is nothing to
- * turn off.
+ * turn off. The one state with something to click is `conflict`, where autosave cannot go
+ * on until the user says which copy to keep.
  *
  * Takes no document: the ribbon is built once at start-up, before any document exists, so
  * this follows the active one the way LayerControl does.
@@ -39,6 +40,11 @@ export class AutosaveControl extends HTMLElement {
             this.state,
         );
 
+        this.onclick = () => {
+            if (this.#scheduler?.state === "conflict") {
+                PubSub.default.pub("executeCommand", "doc.cloudConflict");
+            }
+        };
         PubSub.default.sub("activeViewChanged", this.handleActiveViewChanged);
     }
 

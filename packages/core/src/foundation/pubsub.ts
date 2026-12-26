@@ -24,6 +24,7 @@
  * User draws line → Core publishes "modelUpdate" → Viewport redraws → Properties show line props
  */
 
+import type { CloudUser } from "../cloud";
 import type { CommandKeys, CommandPreset, ICommand } from "../command";
 import type { IDocument } from "../document";
 import type { I18nKeys } from "../i18n";
@@ -40,6 +41,10 @@ import type { Result } from "./result";
 
 export interface PubSubEventMap {
     activeViewChanged: (view: IView | undefined) => void;
+    /** Somebody signed in to the cloud, or out of it (undefined). See ICloud. */
+    cloudUserChanged: (user: CloudUser | undefined) => void;
+    /** This browser added a drawing to the user's cloud. Not published for later uploads of it. */
+    cloudDrawingAdded: () => void;
     clearFloatTip: () => void;
     clearInput: () => void;
     clearDynamicInput: () => void;
@@ -56,6 +61,11 @@ export interface PubSubEventMap {
      * apart into two ideas of what counts as a change. See AutosaveService.
      */
     documentDirty: (document: IDocument) => void;
+    /**
+     * The active drawing's units or dimension styles were changed, by the user or by an
+     * import. Not published when a drawing's own are put back in force - see DrawingSetup.
+     */
+    drawingSetupChanged: () => void;
     editMaterial: (document: IDocument, material: Material, callback: (material: Material) => void) => void;
     /**
      * Run a command, optionally starting it on a chosen setting.

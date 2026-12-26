@@ -40,7 +40,13 @@
 }
 
 /* Only the state that costs the user something is allowed to raise its voice. */
-.control[data-state="error"] .state {
+.control[data-state="error"] .state,
+.control[data-state="conflict"] .state {
     color: var(--error-color, #d93025);
     opacity: 1;
+}
+
+/* The only state waiting for an answer - see AutosaveControl. */
+.control[data-state="conflict"] {
+    cursor: pointer;
 }

@@ -94,3 +94,29 @@ test("an imported style writes as many places as its DIMDEC, in the drawing's fo
     importStyles(["2 Imperial", "271 3"]);
     expect(DimensionSetup.style("Imperial")?.precision).toBe(8);
 });
+
+test("opening a file takes its styles over ours, and its current one for new dimensions", () => {
+    DimensionSetup.configure({ suffix: "'" });
+    const { dimStyles } = readDxf(withStyles(["2 Standard", "140 99"], ["2 MNC", "140 3"]));
+
+    importDimensionStyles(dimStyles, true, "mnc");
+
+    expect(DimensionSetup.currentStyleName).toBe("MNC");
+    expect(DimensionSetup.style("Standard")?.textHeight).toBe(99);
+    expect(DimensionSetup.style("MNC")?.suffix).toBe("");
+});
+
+test("no decimals stays no decimals when the file came from a DWG", () => {
+    UnitSetup.configure({ type: "decimal", baseUnit: "mm", precision: 4 });
+    // LibreDWG leaves the 0 out; in a real DXF the same gap means the default, 4.
+    const dxf = withStyles(["2 Whole", "140 3"]);
+    importDimensionStyles(readDxf(dxf, { omitsZeros: true }).dimStyles);
+    expect(DimensionSetup.labelText(3400, "length", "", DimensionSetup.style("Whole"))).toBe("3400");
+    expect(readDxf(dxf).dimStyles[0].decimals).toBe(4);
+});
+
+test("a style's length factor, rounding and dropped zeros are applied to what it writes", () => {
+    UnitSetup.configure({ type: "decimal", baseUnit: "mm", precision: 4 });
+    importStyles(["2 Detail", "271 2", "144 0.5", "45 5", "78 8"]);
+    expect(DimensionSetup.labelText(3404, "length", "", DimensionSetup.style("Detail"))).toBe("1700");
+});

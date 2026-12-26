@@ -245,9 +245,9 @@ export interface DxfLayerRecord {
 }
 
 /**
- * The sizes in a DIMSTYLE record, as the file states them: DIMSCALE is not folded in, and
- * may be 0. Only sizes are read - without them an imported dimension is drawn in the
- * current style's, which belong to another drawing's scale.
+ * What a DIMSTYLE record says about sizes and about how the measurement is written, as the
+ * file states it: DIMSCALE is not folded in, and may be 0. Without these an imported
+ * dimension is drawn in the current style's, which belong to another drawing.
  */
 export interface DxfDimStyleRecord {
     name: string;
@@ -271,6 +271,14 @@ export interface DxfDimStyleRecord {
     textGap: number;
     /** 271, DIMDEC: decimal places, or the power of two under a fractional format. */
     decimals: number;
+    /** 277, DIMLUNIT: as DXF_LENGTH_FORMATS, plus 6 for decimal the Windows way. 0 if not stated. */
+    lengthFormat: number;
+    /** 144, DIMLFAC. Negative applies to paper space only; 0 is not a factor. */
+    lengthFactor: number;
+    /** 45, DIMRND: lengths are rounded to this. 0 is no rounding. */
+    roundOff: number;
+    /** 78, DIMZIN: which zeros are left out. 4 is leading and 8 is trailing. */
+    zeroSuppression: number;
 }
 
 export interface DxfBlock {
@@ -288,6 +296,10 @@ export interface DxfDrawing {
     insUnits: number;
     /** $LUNITS, how lengths are written. See DXF_LENGTH_FORMATS. 0 when the file does not say. */
     lUnits: number;
+    /** $LUPREC, the decimal places lengths are shown to; for fractions, a power of two. */
+    lengthPrecision?: number;
+    /** $DIMSTYLE, the style new dimensions take. */
+    currentDimStyle?: string;
     /**
      * Entity types that were present but have no representation here, deduplicated.
      * Surfaced to the user rather than silently dropped.

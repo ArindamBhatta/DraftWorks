@@ -40,6 +40,14 @@ describe("linear dimension axis resolution", () => {
         expect(linear(at(0, 0), at(100, 50), at(140, 50))?.value).toBeCloseTo(50);
     });
 
+    test("its ends are on the dimension line, not at the stepped origins", () => {
+        const ends = linear(at(0, 0), at(100, 50), at(100, 70))?.ends;
+        expect(ends?.map((p) => [p.x, p.y])).toEqual([
+            [0, 70],
+            [100, 70],
+        ]);
+    });
+
     test("aligned measures the true distance regardless of where it is placed", () => {
         const geometry = buildDimensionGeometry({
             type: "aligned",

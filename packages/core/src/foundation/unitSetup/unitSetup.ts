@@ -1,4 +1,6 @@
 import { ObjectStorage } from "../objectStorage";
+import { PubSub } from "../pubsub";
+import { saveDefault } from "./defaults";
 
 export type UnitType = "architectural" | "engineering" | "decimal" | "fractional" | "scientific";
 export type BaseUnit = "mm" | "cm" | "m" | "in" | "ft";
@@ -50,14 +52,17 @@ const INCHES_PER_FOOT = 12;
 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 
 /** localStorage key holding the unit settings between sessions. */
+/** In force until the user has chosen their own. */
+export const INITIAL_UNIT_SETTINGS: Readonly<UnitSettings> = {
+    type: "architectural",
+    baseUnit: "in",
+    precision: 16,
+};
+
 const STORAGE_KEY = "unitSetup";
 
 export class UnitSetup {
-    private static _currentSettings: UnitSettings = {
-        type: "architectural",
-        baseUnit: "in",
-        precision: 16,
-    };
+    private static _currentSettings: UnitSettings = { ...INITIAL_UNIT_SETTINGS };
 
     /**
      * True once settings have been read back from a previous session, so start-up can
@@ -78,7 +83,7 @@ export class UnitSetup {
         const saved = ObjectStorage.default.value<Partial<UnitSettings>>(STORAGE_KEY);
         if (!saved?.type) return false;
 
-        UnitSetup.configure(saved);
+        UnitSetup.load(saved);
         UnitSetup.#restored = true;
         return true;
     }
@@ -94,16 +99,27 @@ export class UnitSetup {
      * into decimal would otherwise render 16 decimal places.
      */
     static configure(settings: Partial<UnitSettings>): void {
-        const current = UnitSetup._currentSettings;
-        const type = settings.type ?? current.type;
-        UnitSetup._currentSettings = {
-            type,
-            baseUnit: settings.baseUnit ?? current.baseUnit,
-            precision: UnitSetup.resolvePrecision(type, settings.precision, current.precision),
-        };
+        UnitSetup.load(settings);
         // Written through on every change rather than saved by the dialog, so any caller
         // that configures units gets persistence without having to remember to ask.
-        ObjectStorage.default.setValue(STORAGE_KEY, UnitSetup._currentSettings);
+        saveDefault(STORAGE_KEY, UnitSetup._currentSettings);
+        PubSub.default.pub("drawingSetupChanged");
+    }
+
+    /**
+     * Puts saved settings in force. Unlike `configure` this is not a change to the drawing,
+     * so nothing is told about it - see DrawingSetup. What a damaged file got wrong is
+     * left as it was.
+     */
+    static load(settings: Partial<UnitSettings>): void {
+        const current = UnitSetup._currentSettings;
+        const { type: savedType, baseUnit } = settings;
+        const type = savedType !== undefined && savedType in DEFAULT_PRECISION ? savedType : current.type;
+        UnitSetup._currentSettings = {
+            type,
+            baseUnit: baseUnit !== undefined && baseUnit in INCHES_PER_UNIT ? baseUnit : current.baseUnit,
+            precision: UnitSetup.resolvePrecision(type, settings.precision, current.precision),
+        };
     }
 
     /**
@@ -174,7 +190,10 @@ export class UnitSetup {
         if (UnitSetup.usesFractionalPrecision(type) || !Number.isFinite(precision)) {
             return DEFAULT_PRECISION[type];
         }
-        return Math.min(MAX_DECIMAL_PLACES, Math.max(0, Math.round(precision)));
+        // More places than there can be is a fraction denominator left over from another
+        // format: 16 means 1/16", not eight decimal places.
+        if (precision > MAX_DECIMAL_PLACES) return DEFAULT_PRECISION[type];
+        return Math.max(0, Math.round(precision));
     }
 
     private static resolvePrecision(type: UnitType, explicit: number | undefined, ambient: number): number {

@@ -1,4 +1,5 @@
 import type { I18nKeys } from "../i18n";
+import type { RemoteRefusal } from "./autosaveRemote";
 
 /**
  * What the ribbon's Autosave control is currently saying, modelled on the indicator
@@ -17,8 +18,12 @@ export type AutosaveState =
     | "saving"
     /** Local store is current, and the remote is too (or there is no remote). */
     | "saved"
+    /** Local store is current, and the upload is running or waiting its turn. */
+    | "queued"
     /** Local store is current; the remote could not be reached and the change is queued. */
     | "offline"
+    /** Saved locally, but the cloud refused it - see RemoteRefusal. */
+    | RemoteRefusal
     /** The local write itself failed. The work is only in memory - the loud case. */
     | "error";
 
@@ -27,7 +32,11 @@ const LABELS: Record<AutosaveState, I18nKeys | undefined> = {
     pending: "autosave.pending",
     saving: "autosave.saving",
     saved: "autosave.saved",
+    queued: "autosave.queued",
     offline: "autosave.offline",
+    conflict: "autosave.conflict",
+    tooLarge: "autosave.tooLarge",
+    otherAccount: "autosave.otherAccount",
     error: "autosave.error",
 };
 
@@ -50,7 +59,11 @@ const SHORT_LABELS: Record<AutosaveState, I18nKeys> = {
     pending: "autosave.short.pending",
     saving: "autosave.short.saving",
     saved: "autosave.short.saved",
+    queued: "autosave.short.saved",
     offline: "autosave.short.offline",
+    conflict: "autosave.short.conflict",
+    tooLarge: "autosave.short.localOnly",
+    otherAccount: "autosave.short.localOnly",
     error: "autosave.short.error",
 };
 

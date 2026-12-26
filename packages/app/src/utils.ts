@@ -1,4 +1,5 @@
 import { I18n, type IApplication, PubSub, Transaction } from "@draftworks/core";
+import { promptImportUnit } from "./commands/importUnitPrompt";
 
 /**
  * The file name a url points at, from its path only. A signed storage link such as
@@ -17,7 +18,7 @@ export async function importFiles(application: IApplication, files: File[] | Fil
         "showPermanent",
         async (progress) => {
             await Transaction.executeAsync(document, "import model", async () => {
-                await document.application.dataExchange.import(document, files, progress);
+                await document.application.dataExchange.import(document, files, progress, promptImportUnit);
             });
             document.application.activeView?.cameraController.fitContent();
         },

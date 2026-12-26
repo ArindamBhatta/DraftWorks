@@ -12,6 +12,7 @@ import { collection, div, label } from "@draftworks/element";
 import { LayerControl } from "../layer/layerControl";
 import { LayersRibbonPanel } from "../layer/layersRibbonPanel";
 import { AutosaveControl } from "./autosaveControl";
+import { CloudControl } from "./cloudControl";
 import { createDropdownItem, DropdownController } from "./dropdownController";
 import { RibbonPushButton } from "./ribbonButton";
 import style from "./ribbonGroup.module.css";
@@ -52,6 +53,7 @@ function createRibbonWidget(widget: RibbonWidgetKind): HTMLElement {
     if (widget === "layerControl") return new LayerControl();
     if (widget === "layersPanel") return new LayersRibbonPanel();
     if (widget === "autosaveStatus") return new AutosaveControl();
+    if (widget === "cloudStatus") return new CloudControl();
     throw new Error(`unknown ribbon widget: ${widget}`);
 }
 

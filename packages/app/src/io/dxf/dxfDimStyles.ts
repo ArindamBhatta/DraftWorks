@@ -9,10 +9,18 @@ const DXF_DEFAULT_SIZE = 0.18;
  * sizes they were given. Styles the user already has are left alone, for the same reason
  * layers are: importing a file should not restyle other drawings.
  *
+ * With `opening`, the file is becoming the drawing rather than being added to one. Its
+ * styles then replace ours of the same name, and `current` is the one new dimensions take.
+ *
  * Call after the file's units are in force: DIMDEC is read in the current unit type.
  */
-export function importDimensionStyles(records: readonly DxfDimStyleRecord[]): void {
-    DimensionSetup.addStyles(records.map(toSettings));
+export function importDimensionStyles(
+    records: readonly DxfDimStyleRecord[],
+    opening = false,
+    current?: string,
+): void {
+    DimensionSetup.addStyles(records.map(toSettings), opening);
+    if (opening && current !== undefined) DimensionSetup.setCurrent(current);
 }
 
 /**
@@ -35,5 +43,9 @@ function toSettings(record: DxfDimStyleRecord): Partial<DimensionSettings> & { n
         centerMarkSize: Math.abs(record.centerMark) || DXF_DEFAULT_SIZE,
         // DIMDEC is one number for both scales, as LUPREC is: four places is also 1/16".
         precision: UnitSetup.convertPrecision(record.decimals, "decimal", UnitSetup.settings.type),
+        measurementScale: record.lengthFactor > 0 ? record.lengthFactor : 1,
+        roundOff: Math.max(0, record.roundOff),
+        suppressLeadingZeros: (record.zeroSuppression & 4) !== 0,
+        suppressTrailingZeros: (record.zeroSuppression & 8) !== 0,
     };
 }

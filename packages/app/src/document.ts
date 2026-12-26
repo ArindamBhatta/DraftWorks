@@ -1,6 +1,7 @@
 import {
     AutosaveService,
     Constants,
+    DrawingSetup,
     History,
     I18n,
     type IApplication,
@@ -27,6 +28,7 @@ export class Document extends Observable implements IDocument {
     readonly picker: IPicker;
     readonly modelManager: ModelManager;
     userData: Record<string, unknown> = {};
+    setup = DrawingSetup.capture();
 
     /** False until the constructor has finished scaffolding. See the History wiring below. */
     #ready = false;
@@ -76,6 +78,7 @@ export class Document extends Observable implements IDocument {
             name: this.name,
             models: this.modelManager.serialize(),
             userData: this.userData,
+            setup: this.setup,
         };
         return serialized;
     }
@@ -112,8 +115,8 @@ export class Document extends Observable implements IDocument {
         });
     }
 
-    async close() {
-        if (window.confirm(I18n.translate("prompt.saveDocument{0}", this.name))) {
+    async close(discard = false) {
+        if (!discard && window.confirm(I18n.translate("prompt.saveDocument{0}", this.name))) {
             await this.save();
         }
 
@@ -150,13 +153,24 @@ export class Document extends Observable implements IDocument {
             );
             return undefined;
         }
+        // In force before anything is built: a dimension writes its text as it is drawn. A
+        // drawing saved before drawings had their own setup gets the user's defaults.
+        const before = DrawingSetup.capture();
+        DrawingSetup.restoreDefaults();
+        if (data["setup"]) DrawingSetup.apply(data["setup"]);
+
         const document = new Document(app, data["name"], data["id"]);
         document.history.disabled = true;
         if (data["userData"]) {
             document.userData = data["userData"];
         }
 
-        await document.modelManager.deserialize(data["models"]);
+        try {
+            await document.modelManager.deserialize(data["models"]);
+        } catch (error) {
+            DrawingSetup.apply(before);
+            throw error;
+        }
         document.history.disabled = false;
         return document;
     }

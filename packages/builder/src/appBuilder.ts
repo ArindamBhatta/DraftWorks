@@ -5,6 +5,7 @@ import {
     HotkeyService,
     ShowPropertyEventHandler,
 } from "@draftworks/app";
+import type { CloudConfig } from "@draftworks/cloud";
 import {
     AutosaveService,
     Config,
@@ -21,9 +22,10 @@ import {
     type IWindow,
     type Locale,
     Logger,
+    setAutosaveRemote,
+    setCloud,
     UnitSetup,
 } from "@draftworks/core";
-
 import { DefaultDataExchange } from "./defaultDataExchange";
 
 export class AppBuilder {
@@ -80,8 +82,27 @@ export class AppBuilder {
                 Constants.RecentTable,
                 Constants.DocumentBackupTable,
                 Constants.SyncQueueTable,
+                Constants.CloudRevisionTable,
                 Constants.AiChatTable,
             ]);
+        });
+        return this;
+    }
+
+    /**
+     * Sign-in, and drawings kept in the user's cloud. After useIndexedDB, which it records
+     * in. Without it the app saves to this browser only and shows no sign-in.
+     */
+    useCloud(config: CloudConfig) {
+        this._inits.push(async () => {
+            Logger.info("initializing cloud");
+
+            const { SupabaseCloud } = await import("@draftworks/cloud");
+            const cloud = new SupabaseCloud(config, this._storage!);
+            setCloud(cloud);
+            setAutosaveRemote(cloud);
+            // Not awaited: the editor should open at once, and without a connection too.
+            cloud.start().catch((error) => Logger.warn("could not reach the cloud", error));
         });
         return this;
     }

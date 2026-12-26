@@ -7,8 +7,16 @@ import { expect, test } from "@rstest/core";
 import { Constants } from "../constants";
 import type { IDocument } from "../document";
 import type { IStorage } from "../foundation";
+import { PubSub } from "../foundation";
 import type { Serialized } from "../serialize";
-import { AutosaveScheduler, type TimerFactory, type TimerHandle } from "./autosaveScheduler";
+import { RemoteRefusedError, setAutosaveRemote } from "./autosaveRemote";
+import {
+    AutosaveScheduler,
+    REMOTE_INTERVAL_MS,
+    type TimerFactory,
+    type TimerHandle,
+} from "./autosaveScheduler";
+import { AutosaveService } from "./autosaveService";
 import { AutosaveStore, findMostRecentDocument, readDocumentWithFallback } from "./autosaveStore";
 
 /** An IStorage backed by a Map, recording the order writes actually landed in. */
@@ -88,13 +96,13 @@ function fakeDocument(id = "doc-1", name = "Drawing1") {
     } as unknown as IDocument;
 }
 
-function setup(options: { remote?: any; isOnline?: () => boolean } = {}) {
+function setup(options: { remote?: any; isOnline?: () => boolean; now?: () => number } = {}) {
     const storage = new FakeStorage();
     const timers = new ManualTimers();
     const document = fakeDocument();
     const scheduler = new AutosaveScheduler(document, new AutosaveStore(storage), {
         timerFactory: timers.factory,
-        now: () => 1000,
+        now: options.now ?? (() => 1000),
         isOnline: options.isOnline ?? (() => true),
         remote: options.remote,
     });
@@ -432,4 +440,178 @@ test("a save makes the drawing findable at start-up", async () => {
     await timers.fire();
 
     expect((await findMostRecentDocument(storage))?.id).toBe("doc-1");
+});
+
+test("uploads are spaced out, and the last change still goes up", async () => {
+    let now = 1000;
+    const pushed: any[] = [];
+    const remote = { push: async (_id: string, data: any) => void pushed.push(data.revision) };
+    const { storage, timers, scheduler } = setup({ remote, now: () => now });
+
+    scheduler.notify();
+    await timers.fire();
+    expect(pushed).toEqual([1]);
+
+    now += 5000;
+    scheduler.notify();
+    await timers.fire();
+    expect(pushed).toEqual([1]);
+    expect(scheduler.state).toBe("queued");
+    expect(storage.data.has(queueKey)).toBe(true);
+
+    now += REMOTE_INTERVAL_MS;
+    await timers.fire();
+    expect(pushed).toEqual([1, 2]);
+    expect(scheduler.state).toBe("saved");
+    expect(storage.data.has(queueKey)).toBe(false);
+});
+
+test("a manual save uploads at once", async () => {
+    const pushed: any[] = [];
+    const remote = { push: async (_id: string, data: any) => void pushed.push(data.revision) };
+    const { timers, scheduler } = setup({ remote });
+
+    scheduler.notify();
+    await timers.fire();
+    await scheduler.saveNow();
+    await flushMicrotasks();
+
+    expect(pushed).toEqual([1, 2]);
+});
+
+test("a slow upload does not hold up local saves, and what it missed stays queued", async () => {
+    let finish: () => void = () => {};
+    const remote = { push: () => new Promise<void>((resolve) => (finish = resolve)) };
+    const { storage, timers, scheduler } = setup({ remote });
+
+    scheduler.notify();
+    await timers.fire();
+    scheduler.notify();
+    await timers.fire();
+    expect(storage.data.get(documentKey).revision).toBe(2);
+
+    finish();
+    await flushMicrotasks();
+    expect(storage.data.has(queueKey)).toBe(true);
+    expect(scheduler.state).toBe("queued");
+});
+
+test("signed out, a change is saved here and waits for whoever signs in", async () => {
+    const remote = { available: false, push: async () => expect.unreachable() };
+    const { storage, timers, scheduler } = setup({ remote });
+
+    scheduler.notify();
+    await timers.fire();
+
+    expect(scheduler.state).toBe("saved");
+    expect(storage.data.get(queueKey).account).toBeUndefined();
+});
+
+test("a refused drawing says why and stays queued, until the user overwrites the cloud", async () => {
+    const remote = {
+        account: "ann",
+        push: async (_id: string, _data: unknown, overwrite?: boolean) => {
+            if (!overwrite) throw new RemoteRefusedError("conflict");
+        },
+    };
+    const { storage, timers, scheduler } = setup({ remote });
+
+    scheduler.notify();
+    await timers.fire();
+    expect(scheduler.state).toBe("conflict");
+    expect(storage.data.has(queueKey)).toBe(true);
+
+    await scheduler.retrySync(true);
+    expect(scheduler.state).toBe("saved");
+    expect(storage.data.has(queueKey)).toBe(false);
+});
+
+test("a drawing refused for being another account's is left for that account", async () => {
+    const remote = {
+        account: "ben",
+        push: async () => {
+            throw new RemoteRefusedError("otherAccount");
+        },
+    };
+    const { storage, timers, scheduler } = setup({ remote });
+
+    scheduler.notify();
+    await timers.fire();
+
+    expect(scheduler.state).toBe("otherAccount");
+    expect(await new AutosaveStore(storage).queued("ann")).toEqual(["doc-1"]);
+});
+
+/** A running AutosaveService over a fake store, with a remote that records what it is sent. */
+async function withService(
+    account: string,
+    body: (service: AutosaveService, storage: FakeStorage, pushed: [string, any][]) => Promise<void>,
+) {
+    const storage = new FakeStorage();
+    const pushed: [string, any][] = [];
+    const service = new AutosaveService({ timerFactory: new ManualTimers().factory });
+    service.register({ storage } as any);
+    service.start();
+    setAutosaveRemote({ account, push: async (id, data) => void pushed.push([id, data]) });
+    try {
+        await body(service, storage, pushed);
+    } finally {
+        setAutosaveRemote(undefined);
+        service.stop();
+    }
+}
+
+test("signing in uploads this account's waiting drawings, open or not, and nobody else's", async () => {
+    await withService("ann", async (_service, storage, pushed) => {
+        const store = new AutosaveStore(storage);
+        for (const [id, account] of [
+            ["mine", "ann"],
+            ["signed-out", undefined],
+            ["bens", "ben"],
+        ] as const) {
+            storage.data.set(`${Constants.DocumentTable}/${id}`, { id });
+            await store.enqueueSync(id, 1, account);
+        }
+
+        PubSub.default.pub("cloudUserChanged", { id: "ann", name: "Ann" });
+        await flushMicrotasks();
+        await flushMicrotasks();
+
+        expect(pushed.map(([id]) => id)).toEqual(["mine", "signed-out"]);
+        expect(await store.queued("ben")).toEqual(["bens"]);
+    });
+});
+
+test("two open drawings never get each other's content", async () => {
+    await withService("ann", async (service, storage, pushed) => {
+        const a = service.schedulerOf(fakeDocument("a", "A"));
+        const b = service.schedulerOf(fakeDocument("b", "B"));
+        for (const scheduler of [a, b, a, b]) {
+            await scheduler?.saveNow();
+            await flushMicrotasks();
+        }
+
+        expect(storage.data.get(`${Constants.DocumentBackupTable}/a`).id).toBe("a");
+        expect(storage.data.get(`${Constants.DocumentBackupTable}/b`).id).toBe("b");
+        expect(pushed.every(([id, data]) => data.id === id)).toBe(true);
+    });
+});
+
+test("a drawing taken from the cloud replaces the local one, and is not sent back", async () => {
+    await withService("ann", async (service, storage, pushed) => {
+        const open = service.schedulerOf(fakeDocument());
+        await open?.saveNow();
+        await flushMicrotasks();
+        pushed.length = 0;
+        open?.notify();
+        expect(await service.hasUnsentChanges("doc-1")).toBe(true);
+
+        await service.adopt("doc-1", "From cloud", { id: "doc-1", revision: 99 } as any);
+        await open?.flush();
+
+        expect(storage.data.get(documentKey).revision).toBe(99);
+        expect(storage.data.get(backupKey).revision).toBe(1);
+        expect(storage.data.has(queueKey)).toBe(false);
+        expect(pushed).toEqual([]);
+    });
 });

@@ -1,5 +1,5 @@
 import type { IApplication } from "./application";
-import type { History, IDisposable, IPropertyChanged } from "./foundation";
+import type { DrawingSettings, History, IDisposable, IPropertyChanged } from "./foundation";
 import type { ModelManager } from "./modelManager";
 import type { IPicker, ISelection } from "./selection";
 import type { Serialized } from "./serialize";
@@ -18,8 +18,11 @@ export interface IDocument extends IPropertyChanged, IDisposable {
     readonly application: IApplication;
     readonly modelManager: ModelManager;
     name: string;
+    /** The drawing's own units and dimension styles - see DrawingSetup. */
+    setup: DrawingSettings;
     userData?: Record<string, unknown>;
     save(): Promise<void>;
-    close(): Promise<void>;
+    /** Offers to save first, unless `discard` says the content is being thrown away. */
+    close(discard?: boolean): Promise<void>;
     serialize(): Serialized;
 }

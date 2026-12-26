@@ -1,3 +1,4 @@
+export * from "./cloudDrawings";
 export * from "./newDocument";
 export * from "./openDocument";
 export * from "./saveDocument";

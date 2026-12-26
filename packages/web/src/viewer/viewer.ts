@@ -52,11 +52,23 @@ export interface TraceRequest {
     tip: I18nKeys;
     /** Any tap counts, snapped or not - see TracerOptions.free. */
     free?: boolean;
+    /** More points to snap to - see TracerOptions.snapPoints. */
+    snapPoints?: readonly XYZ[];
     preview?: (point: XYZ | undefined) => ShapeMeshData[];
     /** The live value shown over the tip, e.g. the area so far. */
     value?: (points: readonly XYZ[]) => string;
     /** More buttons for the bar, before Cancel. */
     extra?: (tracer: Tracer) => HTMLButtonElement[];
+}
+
+/** One answer `Viewer.ask` offers. */
+export interface Choice<T> {
+    label: I18nKeys;
+    /** What fills the label's {0}, {1}. */
+    args?: string[];
+    /** Undefined keeps the question open: what was typed is not usable yet. */
+    answer: () => T | undefined;
+    className?: string;
 }
 
 export interface Traced {
@@ -254,6 +266,36 @@ export class Viewer {
         document.body.append(this.bottom);
     }
 
+    /**
+     * Asks a question in the bar and waits for the answer. With an `input` the bar goes to
+     * the top of the screen, where the phone's keyboard cannot cover it.
+     */
+    ask<T>(text: string, tip: string, choices: readonly Choice<T>[], input?: HTMLInputElement): Promise<T> {
+        return new Promise((resolve) => {
+            const choose = (choice: Choice<T>) => {
+                const answer = choice.answer();
+                if (answer === undefined) return;
+                this.hideBar();
+                resolve(answer);
+            };
+            const buttons = choices.map((c) => {
+                const b = button(c.label, () => choose(c), c.className);
+                if (c.args) b.textContent = I18n.translate(c.label, ...c.args);
+                return b;
+            });
+            this.showBar(text, tip, false, ...buttons);
+            this.bottom?.classList.add("dw-ask");
+            if (!input) return;
+            this.bottom?.classList.add("dw-top");
+            this.bottom?.insertBefore(input, buttons[0] ?? null);
+            input.onkeydown = (e) => {
+                // Not the editor's shortcuts.
+                e.stopPropagation();
+                if (e.key === "Enter" && choices[0]) choose(choices[0]);
+            };
+        });
+    }
+
     hideBar() {
         this.bottom?.remove();
         this.bottom = undefined;
@@ -294,6 +336,7 @@ export class Viewer {
                 color: request.color,
                 tip: request.tip,
                 free: request.free,
+                snapPoints: request.snapPoints,
                 preview: request.preview,
                 onChange: () => render(),
             });
