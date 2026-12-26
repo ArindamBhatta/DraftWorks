@@ -14,6 +14,8 @@
  */
 
 import { ObjectStorage } from "../objectStorage";
+import { PubSub } from "../pubsub";
+import { saveDefault, withoutSavingDefaults } from "./defaults";
 import {
     DEFAULT_DIMENSION_SETTINGS,
     type DimensionSettings,
@@ -30,7 +32,7 @@ import {
     formatDimensionLabel,
     type MeasurementKind,
 } from "./dimensionText";
-import { UnitSetup, type UnitType } from "./unitSetup";
+import { INITIAL_UNIT_SETTINGS, type UnitSettings, UnitSetup, type UnitType } from "./unitSetup";
 
 /** Decimals used for quantities a fraction denominator cannot express - see decimalPlaces. */
 const DEFAULT_DECIMALS = 2;
@@ -155,7 +157,7 @@ export class DimensionSetup {
      * with no usable style at all falls back to a fresh Standard, so the invariant that
      * there is always something to draw in holds however damaged the input was.
      */
-    private static load(styles: readonly Partial<DimensionSettings>[], current?: string): void {
+    static load(styles: readonly Partial<DimensionSettings>[], current?: string): void {
         const loaded = new Map<string, DimensionSettings>();
         for (const style of styles) {
             const validated = validateDimensionSettings(style, DEFAULT_DIMENSION_SETTINGS);
@@ -181,8 +183,14 @@ export class DimensionSetup {
         DimensionSetup.save();
     }
 
+    /** After every edit to the table: remembers it, and says the drawing's setup changed. */
+    private static changed(): void {
+        DimensionSetup.save();
+        PubSub.default.pub("drawingSetupChanged");
+    }
+
     private static save(): void {
-        ObjectStorage.default.setValue(DIMENSION_STORAGE_KEY, {
+        saveDefault(DIMENSION_STORAGE_KEY, {
             current: DimensionSetup._current,
             styles: [...DimensionSetup._styles.values()],
         });
@@ -294,7 +302,7 @@ export class DimensionSetup {
         if (sameStyleName(DimensionSetup._current, existing.name)) {
             DimensionSetup._current = updated.name;
         }
-        DimensionSetup.save();
+        DimensionSetup.changed();
     }
 
     /**
@@ -310,7 +318,7 @@ export class DimensionSetup {
                 : uniqueStyleName(parent.name, DimensionSetup.styleNames);
 
         DimensionSetup._styles.set(usable.toLowerCase(), { ...parent, name: usable });
-        DimensionSetup.save();
+        DimensionSetup.changed();
         return usable;
     }
 
@@ -320,17 +328,26 @@ export class DimensionSetup {
      * A name the table already holds is left as it is, and a name it could not hold is
      * dropped. Settings a style does not state come from the current style, as in
      * `createStyle`; unlike calling that in a loop, this saves the table once.
+     *
+     * With `replace` the file's styles win over ones of the same name, and what they do not
+     * state is the default: the drawing is the file, so none of the look should be ours.
      */
-    static addStyles(styles: readonly (Partial<DimensionSettings> & { name: string })[]): string[] {
-        const parent = DimensionSetup.styleFor(DimensionSetup._current);
+    static addStyles(
+        styles: readonly (Partial<DimensionSettings> & { name: string })[],
+        replace = false,
+    ): string[] {
+        const parent = replace
+            ? DEFAULT_DIMENSION_SETTINGS
+            : DimensionSetup.styleFor(DimensionSetup._current);
         const added: string[] = [];
         for (const style of styles) {
-            if (validateStyleName(style.name, DimensionSetup.styleNames) !== undefined) continue;
+            const taken = replace ? [] : DimensionSetup.styleNames;
+            if (validateStyleName(style.name, taken) !== undefined) continue;
             const validated = validateDimensionSettings(style, parent);
             DimensionSetup._styles.set(validated.name.toLowerCase(), validated);
             added.push(validated.name);
         }
-        if (added.length > 0) DimensionSetup.save();
+        if (added.length > 0) DimensionSetup.changed();
         return added;
     }
 
@@ -350,7 +367,7 @@ export class DimensionSetup {
         if (override?.precision !== undefined) {
             override.precision = UnitSetup.convertPrecision(override.precision, from, to);
         }
-        DimensionSetup.save();
+        DimensionSetup.changed();
     }
 
     /**
@@ -363,7 +380,7 @@ export class DimensionSetup {
 
         DimensionSetup._current = found.name;
         DimensionSetup._override = undefined;
-        DimensionSetup.save();
+        DimensionSetup.changed();
         return true;
     }
 
@@ -376,7 +393,7 @@ export class DimensionSetup {
         if (isStandardStyle(name) || sameStyleName(name, DimensionSetup._current)) return false;
         if (!DimensionSetup._styles.delete(name.toLowerCase())) return false;
 
-        DimensionSetup.save();
+        DimensionSetup.changed();
         return true;
     }
 
@@ -387,6 +404,7 @@ export class DimensionSetup {
     static setOverride(overrides: Partial<DimensionSettings> | undefined): void {
         if (overrides === undefined) {
             DimensionSetup._override = undefined;
+            PubSub.default.pub("drawingSetupChanged");
             return;
         }
 
@@ -404,6 +422,7 @@ export class DimensionSetup {
         }
 
         DimensionSetup._override = Object.keys(differing).length === 0 ? undefined : differing;
+        PubSub.default.pub("drawingSetupChanged");
     }
 
     /** Folds the override into the current style and clears it - Override's Save As. */
@@ -487,6 +506,48 @@ export class DimensionSetup {
     /** Formats an area or an angle - see decimalPlaces. */
     static formatDecimal(value: number, precision?: number): string {
         return value.toFixed(DimensionSetup.decimalPlaces(precision));
+    }
+}
+
+/** What a drawing keeps about how it is measured and dimensioned, as an AutoCAD file does. */
+export interface DrawingSettings {
+    units: UnitSettings;
+    dimensionStyles: DimensionSettings[];
+    currentDimensionStyle: string;
+}
+
+/**
+ * The units and dimension styles of one drawing, as a block.
+ *
+ * UnitSetup and DimensionSetup hold what is in force, which is the active drawing's. This
+ * is how a drawing's own are taken from them and put back when it is opened or switched to,
+ * so that a millimetre drawing stays one whatever was open before it.
+ */
+export class DrawingSetup {
+    static capture(): DrawingSettings {
+        return {
+            units: UnitSetup.settings,
+            dimensionStyles: DimensionSetup.styles,
+            currentDimensionStyle: DimensionSetup.currentStyleName,
+        };
+    }
+
+    /** Puts a drawing's settings in force. Tells nobody: the drawing itself has not changed. */
+    static apply(settings: Partial<DrawingSettings>): void {
+        withoutSavingDefaults(() => {
+            if (settings.units) UnitSetup.load(settings.units);
+            if (Array.isArray(settings.dimensionStyles)) {
+                DimensionSetup.load(settings.dimensionStyles, settings.currentDimensionStyle);
+            }
+        });
+    }
+
+    /** Puts the user's own defaults in force, or ours where they have none - what a new drawing starts with. */
+    static restoreDefaults(): void {
+        UnitSetup.load(INITIAL_UNIT_SETTINGS);
+        DimensionSetup.load([DEFAULT_DIMENSION_SETTINGS]);
+        UnitSetup.restore();
+        DimensionSetup.restore();
     }
 }
 

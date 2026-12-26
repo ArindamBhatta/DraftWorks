@@ -42,3 +42,4 @@ declare module "@modelcontextprotocol/sdk/client/index.js" {
 declare var __APP_VERSION__: string;
 declare var __DOCUMENT_VERSION__: string;
 declare var __IS_PRODUCTION__: boolean;
+declare var __CLOUD_CONFIG__: { url: string; key: string };

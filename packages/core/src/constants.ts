@@ -16,6 +16,11 @@ export class Constants {
      */
     static readonly SyncQueueTable = "autosave-queue";
     /**
+     * For each drawing that has been in the cloud: whose account, and which revision this
+     * browser last saw. What tells an upload that another device got there first.
+     */
+    static readonly CloudRevisionTable = "cloud-revisions";
+    /**
      * One AI Draft conversation per drawing, keyed by document id. Kept out of the
      * document itself: the transcript is how the drawing was arrived at, not part of it,
      * and nobody opening a shared file wants someone else's prompts inside their geometry.

@@ -16,6 +16,7 @@
 
 import {
     type Annotation,
+    type BaseUnit,
     DimensionAnnotation,
     type DimensionType,
     FolderNode,
@@ -26,7 +27,9 @@ import {
     type Layer,
     Material,
     TextAnnotation,
+    UnitSetup,
     VisualConfig,
+    withoutSavingDefaults,
     XYZ,
 } from "@draftworks/core";
 import { ArcNode } from "../../bodys/arc";
@@ -55,7 +58,7 @@ import {
     dxfVec,
     ocsToWorld,
 } from "./dxfModel";
-import { type ImportedUnits, importUnits } from "./dxfUnits";
+import { type ImportedUnits, importUnits, writtenFormat } from "./dxfUnits";
 
 const DEG = Math.PI / 180;
 
@@ -186,6 +189,10 @@ export interface DxfToNodesOptions {
      * time can keep the page responsive and show progress - see DefaultDataExchange.
      */
     deferChildren?: boolean;
+    /** What the user said the file was drawn in, when it was unclear - see unitIsUnclear. */
+    unit?: BaseUnit;
+    /** The file is going into an empty drawing, so its dimension setup becomes the drawing's. */
+    opening?: boolean;
 }
 
 /** How many nodes go into one add() call: spreading them all at once overflows the argument limit. */
@@ -229,8 +236,16 @@ export function dxfToNodes(
     // their precision is read in the file's unit type.
     let newUnits: ImportedUnits | undefined;
     if (nodes.length > 0) {
-        newUnits = importUnits(drawing.insUnits, drawing.lUnits);
-        importDimensionStyles(drawing.dimStyles);
+        newUnits = withoutSavingDefaults(() => {
+            const changed = importUnits(drawing.insUnits, writtenFormat(drawing), options.unit);
+            if (options.opening && drawing.lengthPrecision !== undefined) {
+                const { type } = UnitSetup.settings;
+                const precision = UnitSetup.convertPrecision(drawing.lengthPrecision, "decimal", type);
+                UnitSetup.configure({ precision });
+            }
+            importDimensionStyles(drawing.dimStyles, options.opening, drawing.currentDimStyle);
+            return changed;
+        });
         if (!options.deferChildren) addChildren(folder, nodes);
     }
     return {

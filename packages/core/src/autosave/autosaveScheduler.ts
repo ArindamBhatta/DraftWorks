@@ -1,7 +1,7 @@
 import type { IDocument } from "../document";
 import { Logger, Observable } from "../foundation";
 import type { Serialized } from "../serialize";
-import { getAutosaveRemote, type IAutosaveRemote } from "./autosaveRemote";
+import { getAutosaveRemote, type IAutosaveRemote, RemoteRefusedError } from "./autosaveRemote";
 import type { AutosaveState } from "./autosaveState";
 import type { AutosaveStore } from "./autosaveStore";
 
@@ -10,6 +10,9 @@ export const AUTOSAVE_DELAY_MS = 2000;
 
 /** How long to wait before retrying a local write that failed. */
 const RETRY_DELAY_MS = 5000;
+
+/** The least time between two uploads of one drawing, and before a failed one is retried. */
+export const REMOTE_INTERVAL_MS = 2 * 60 * 1000;
 
 export interface TimerHandle {
     cancel(): void;
@@ -47,6 +50,11 @@ export class AutosaveScheduler extends Observable {
     #dirty = false;
     #saving = false;
     #disposed = false;
+    #remoteTimer?: TimerHandle;
+    #pushing = false;
+    #lastPushAt?: number;
+    /** Counts local saves, so a push can tell whether it sent the newest one. */
+    #saves = 0;
 
     private readonly delayMs: number;
     private readonly timerFactory: TimerFactory;
@@ -146,18 +154,19 @@ export class AutosaveScheduler extends Observable {
     }
 
     /**
-     * Retry the queued remote push, if there is one. Called when connectivity returns;
-     * a no-op when the local store is already in sync with the remote.
+     * Retry the queued remote push, if there is one. Called when connectivity returns, when
+     * somebody signs in, and when an upload that was held back is due; a no-op when the
+     * local store is already in sync with the remote.
      */
-    async retrySync(): Promise<void> {
-        if (this.#disposed || this.#saving) return;
-        if (!this.remote || !this.isOnline()) return;
-        if (!(await this.store.isQueued(this.document.id))) return;
+    async retrySync(overwrite = false): Promise<void> {
+        const remote = this.remote;
+        if (this.#disposed || !remote || remote.available === false) return;
+        if (!overwrite && !(await this.store.isQueued(this.document.id, remote.account))) return;
 
         const data = await this.store.readSaved(this.document.id);
         if (data === undefined) return;
 
-        await this.push(data);
+        await this.push(data, overwrite);
     }
 
     private restartTimer(ms: number) {
@@ -180,6 +189,7 @@ export class AutosaveScheduler extends Observable {
         this.#dirty = false;
         this.setState("saving");
 
+        let saved: Serialized | undefined;
         try {
             const data = this.document.serialize();
             const savedAt = this.now();
@@ -187,8 +197,9 @@ export class AutosaveScheduler extends Observable {
             await this.store.save(this.document.id, data);
             await this.store.touchRecent(this.document.id, this.document.name, savedAt);
             this.setProperty("lastSavedAt", savedAt);
+            this.#saves++;
 
-            await this.push(data);
+            saved = data;
         } catch (error) {
             // The local write is the one failure the user has to know about - nothing
             // durable holds this edit. Everything else degrades to "saved locally".
@@ -200,41 +211,108 @@ export class AutosaveScheduler extends Observable {
             this.#saving = false;
         }
 
+        // Not awaited: an upload can take a while on a slow line, and neither the next
+        // local save nor a caller waiting for this one should be held up by it.
+        if (saved !== undefined) void this.sync(saved, force);
         if (this.#dirty && this.state !== "error") this.restartTimer(this.delayMs);
     }
 
     /**
-     * Hand the saved drawing to the remote, or queue it. Never rethrows: the local write
-     * already succeeded by this point, so a dead network is a status to display, not a
-     * failure to propagate.
+     * Sends a drawing just saved locally to the remote, or leaves it queued until the
+     * remote is due one. A whole drawing goes up every time, so a push for every pause in
+     * the drawing would be mostly wasted traffic; `force` is the user asking for a save.
      */
-    private async push(data: Serialized): Promise<void> {
+    private async sync(data: Serialized, force: boolean): Promise<void> {
+        if (this.#disposed) return;
         const remote = this.remote;
         if (!remote) {
-            this.setState("saved");
+            this.settle("saved");
+            return;
+        }
+        if (remote.available === false) {
+            await this.queueQuietly(undefined);
+            this.settle("saved");
             return;
         }
 
+        const wait = this.#lastPushAt === undefined ? 0 : this.#lastPushAt + REMOTE_INTERVAL_MS - this.now();
+        if (force || wait <= 0) {
+            await this.push(data);
+            return;
+        }
+        await this.queueQuietly(remote.account);
+        this.settle("queued");
+        this.restartRemoteTimer(wait);
+    }
+
+    /**
+     * Hand the saved drawing to the remote. Never rethrows: the local write already
+     * succeeded by this point, so a dead network is a status to display, not a failure to
+     * propagate. It is queued first and taken off only on success, so a tab closed during
+     * the upload still owes it.
+     */
+    private async push(data: Serialized, overwrite = false): Promise<void> {
+        const remote = this.remote;
+        if (!remote || this.#disposed) return;
+
+        await this.queueQuietly(remote.account);
+        if (this.#pushing) {
+            // The push in flight sees a newer save when it finishes, and sends it.
+            this.settle("queued");
+            return;
+        }
         if (!this.isOnline()) {
-            await this.queueQuietly();
-            this.setState("offline");
+            this.settle("offline");
             return;
         }
 
+        this.#remoteTimer?.cancel();
+        this.#remoteTimer = undefined;
+        this.#pushing = true;
+        this.#lastPushAt = this.now();
+        const pushed = this.#saves;
+        this.settle("queued");
         try {
-            await remote.push(this.document.id, data);
-            await this.store.dequeueSync(this.document.id);
-            this.setState("saved");
+            await remote.push(this.document.id, data, overwrite);
+            if (this.#saves === pushed) {
+                await this.store.dequeueSync(this.document.id);
+                this.settle("saved");
+            } else {
+                this.restartRemoteTimer(REMOTE_INTERVAL_MS);
+            }
         } catch (error) {
-            Logger.warn(`autosave could not reach the remote for ${this.document.id}`, error);
-            await this.queueQuietly();
-            this.setState("offline");
+            Logger.warn(`autosave could not push ${this.document.id}`, error);
+            if (error instanceof RemoteRefusedError) {
+                // Its own account can still take it, the next time they sign in here.
+                if (error.reason === "otherAccount") await this.queueQuietly(undefined);
+                this.settle(error.reason);
+            } else {
+                this.settle("offline");
+                this.restartRemoteTimer(REMOTE_INTERVAL_MS);
+            }
+        } finally {
+            this.#pushing = false;
         }
     }
 
-    private async queueQuietly(): Promise<void> {
+    /** Shows how the remote stands, unless there is something newer to say about the local save. */
+    private settle(state: AutosaveState) {
+        if (this.#disposed || this.#dirty || this.#saving) return;
+        this.setState(state);
+    }
+
+    private restartRemoteTimer(ms: number) {
+        this.#remoteTimer?.cancel();
+        if (this.#disposed) return;
+        this.#remoteTimer = this.timerFactory(() => {
+            this.#remoteTimer = undefined;
+            void this.retrySync();
+        }, ms);
+    }
+
+    private async queueQuietly(account: string | undefined): Promise<void> {
         try {
-            await this.store.enqueueSync(this.document.id, this.now());
+            await this.store.enqueueSync(this.document.id, this.now(), account);
         } catch (error) {
             // The queue is a convenience - losing it costs a retry on reconnect, not work.
             Logger.warn(`autosave could not queue ${this.document.id} for sync`, error);
@@ -245,6 +323,8 @@ export class AutosaveScheduler extends Observable {
         this.#disposed = true;
         this.#timer?.cancel();
         this.#timer = undefined;
+        this.#remoteTimer?.cancel();
+        this.#remoteTimer = undefined;
         super.disposeInternal();
     }
 }

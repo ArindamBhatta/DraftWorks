@@ -196,6 +196,7 @@ export const DefaultRibbon: RibbonTabProfile[] = [
                     "file.plot",
                     "doc.share",
                     { type: "widget", widget: "autosaveStatus" },
+                    { type: "widget", widget: "cloudStatus" },
                 ],
             },
 

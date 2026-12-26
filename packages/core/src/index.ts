@@ -1,5 +1,6 @@
 export * from "./application";
 export * from "./autosave";
+export * from "./cloud";
 export * from "./command";
 export * from "./config";
 export * from "./constants";

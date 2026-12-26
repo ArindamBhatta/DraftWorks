@@ -78,8 +78,13 @@ async function handleApplicationBuilt(app: IApplication) {
 }
 
 try {
-    const app = await new AppBuilder()
-        .useIndexedDB() // document + recent-file storage
+    const builder = new AppBuilder().useIndexedDB(); // document + recent-file storage
+    // Not in the phone viewer or inside CivilSite: people read other people's drawings
+    // there, and those must not end up in their own cloud.
+    if (!parseStartupParams(window.location.search).host && !isPhoneScreen()) {
+        builder.useCloud(__CLOUD_CONFIG__); // sign-in and cloud copies of drawings
+    }
+    const app = await builder
         .useWasmOcc() // OCC geometry kernel, compiled to wasm
         .useThree() // three.js renderer behind the 2D views
         .useUI() // ribbon and main window, mounted on #app

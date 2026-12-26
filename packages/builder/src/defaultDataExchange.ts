@@ -4,9 +4,11 @@ import {
     dimensionStylesForExport,
     dxfToNodes,
     nodesToDxf,
+    unitIsUnclear,
     writeDxf,
 } from "@draftworks/app";
 import {
+    type AskImportUnit,
     type BaseUnit,
     type FolderNode,
     I18n,
@@ -64,9 +66,14 @@ export class DefaultDataExchange implements IDataExchange {
     /** Decodes and parses files off the main thread - see DrawingReader. */
     private readonly reader = new DrawingReader();
 
-    async import(document: IDocument, files: FileList | File[], progress?: ProgressReporter): Promise<void> {
+    async import(
+        document: IDocument,
+        files: FileList | File[],
+        progress?: ProgressReporter,
+        askUnit?: AskImportUnit,
+    ): Promise<void> {
         for (const file of files) {
-            await this.importSingleFile(document, file, progress);
+            await this.importSingleFile(document, file, progress, askUnit);
         }
     }
 
@@ -74,6 +81,7 @@ export class DefaultDataExchange implements IDataExchange {
         document: IDocument,
         file: File,
         progress?: ProgressReporter,
+        askUnit?: AskImportUnit,
     ): Promise<void> {
         this.lastImportUnit = undefined;
         let read: DrawingReadResult;
@@ -94,7 +102,17 @@ export class DefaultDataExchange implements IDataExchange {
             this.lastImportUnit = (Object.keys(DXF_UNITS) as (keyof typeof DXF_UNITS)[]).find(
                 (unit): unit is BaseUnit => unit !== "unitless" && DXF_UNITS[unit] === drawing.insUnits,
             );
-            result = dxfToNodes(document, drawing, file.name, { deferChildren: true });
+            let unit: BaseUnit | undefined;
+            if (askUnit && drawing.entities.length > 0 && unitIsUnclear(drawing)) {
+                unit = await askUnit(file.name, this.lastImportUnit);
+                if (unit === undefined) return;
+                this.lastImportUnit = unit;
+            }
+            result = dxfToNodes(document, drawing, file.name, {
+                deferChildren: true,
+                unit,
+                opening: document.modelManager.rootNode.size() === 0,
+            });
         } catch (error) {
             PubSub.default.pub("showToast", "error.default:{0}", String(error));
             return;

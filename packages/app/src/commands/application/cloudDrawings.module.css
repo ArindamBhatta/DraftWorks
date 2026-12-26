@@ -1,0 +1,77 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 420px;
+    max-width: calc(100vw - 64px);
+    color: var(--foreground-color);
+    font-size: 13px;
+}
+
+.account {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 9px 10px;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    background: none;
+    color: var(--foreground-color);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.row:hover {
+    background-color: var(--button-secondary-hover);
+}
+
+.name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.date {
+    flex-shrink: 0;
+    color: var(--foreground-secondary-color);
+}
+
+.text {
+    margin: 0;
+    line-height: 1.5;
+}
+
+.choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.button {
+    padding: 7px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background-color: var(--button-secondary-background);
+    color: var(--foreground-color);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.button:hover {
+    background-color: var(--button-secondary-hover);
+}

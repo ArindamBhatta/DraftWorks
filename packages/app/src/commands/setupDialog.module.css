@@ -14,6 +14,20 @@
     color: var(--foreground-color);
 }
 
+/* One question, where the setup dialogs above are whole forms - see importUnitPrompt. */
+.prompt {
+    width: 380px;
+    max-width: calc(100vw - 64px);
+    font-size: 13px;
+    color: var(--foreground-color);
+}
+
+.promptText {
+    margin: 0 0 4px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
 /* Length and Insertion scale sit side by side, as they do in AutoCAD. */
 .columns {
     display: grid;

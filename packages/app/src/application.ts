@@ -2,6 +2,7 @@ import {
     AutosaveService,
     type CommandKeys,
     DOCUMENT_FILE_EXTENSION,
+    DrawingSetup,
     I18n,
     type IApplication,
     type ICommand,
@@ -64,6 +65,7 @@ export class Application extends Observable implements IApplication {
     }
     set activeView(value: IView | undefined) {
         this.setProperty("activeView", value, () => {
+            if (value) DrawingSetup.apply(value.document.setup);
             PubSub.default.pub("activeViewChanged", value);
         });
     }
@@ -90,7 +92,17 @@ export class Application extends Observable implements IApplication {
         this.mainWindow?.addEventListener("dragover", this.handleDragOver);
         this.mainWindow?.addEventListener("drop", this.handleDrop);
         VisualConfig.onPropertyChanged(this.onVisualConfigChanged);
+        PubSub.default.sub("drawingSetupChanged", this.onDrawingSetupChanged);
     }
+
+    /** Units and dimension styles are changed for the drawing being worked on, and saved with it. */
+    private readonly onDrawingSetupChanged = () => {
+        const document = this.activeView?.document;
+        if (!document) return;
+        document.setup = DrawingSetup.capture();
+        // A blank drawing is not worth saving for this alone; its first object saves both.
+        if (document.modelManager.rootNode.size() > 0) PubSub.default.pub("documentDirty", document);
+    };
 
     private readonly onVisualConfigChanged = (property: keyof VisualItemConfig) => {
         if (property === "defaultEdgeColor") {
@@ -219,6 +231,7 @@ export class Application extends Observable implements IApplication {
     }
 
     async newDocument(name: string): Promise<IDocument> {
+        DrawingSetup.restoreDefaults();
         const document = new Document(this, name);
         const lightGray = new Material({ document, name: "LightGray", color: 0xdedede });
         const deepGray = new Material({ document, name: "DeepGray", color: 0x898989 });

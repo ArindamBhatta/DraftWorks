@@ -32,7 +32,7 @@ const LENGTH_TYPES: { label: string; type: UnitType }[] = [
  * feet-and-inches format - it has always been part of the settings, and until now the
  * dialog gave no way to see or change it.
  */
-const INSERTION_UNITS: { label: string; unit: BaseUnit }[] = [
+export const INSERTION_UNITS: { label: string; unit: BaseUnit }[] = [
     { label: "Millimeters", unit: "mm" },
     { label: "Centimeters", unit: "cm" },
     { label: "Meters", unit: "m" },

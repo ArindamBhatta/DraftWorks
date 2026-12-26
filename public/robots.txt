@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://webcad-app.web.app/sitemap.xml
+Sitemap: https://arindambhatta.github.io/DraftWorks/sitemap.xml

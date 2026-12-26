@@ -7,6 +7,13 @@ import packages from "./package.json" with { type: "json" };
 // rspack sets NODE_ENV from --mode, but only after the config is evaluated, so read
 // the flag directly: `npm run build` passes --mode production.
 const isProduction = process.env.NODE_ENV === "production" || process.argv.includes("production");
+// Where signed-in users' drawings are kept - see packages/cloud. The key is Supabase's
+// publishable one and ends up in the bundle: row level security (supabase/draftworks.sql)
+// is what protects the drawings. A secret or service_role key must never go here.
+const cloudConfig = {
+    url: "https://qbpdivyhlhmpocvkyutw.supabase.co",
+    key: "sb_publishable_KJQqbIAH2v5pcCwIo4g4wQ_zRsZP5SW",
+};
 const configDir = import.meta.dirname;
 
 export default defineConfig({
@@ -81,6 +88,7 @@ export default defineConfig({
             __APP_VERSION__: JSON.stringify(packages.version),
             __DOCUMENT_VERSION__: JSON.stringify(packages.documentVersion),
             __IS_PRODUCTION__: JSON.stringify(isProduction),
+            __CLOUD_CONFIG__: JSON.stringify(cloudConfig),
         }),
         new rspack.HtmlRspackPlugin({
             template: resolve(configDir, "public/index.html"),

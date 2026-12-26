@@ -38,6 +38,7 @@ export async function readDrawingBytes(
     options?: DwgWasmOptions,
 ): Promise<DrawingReadResult> {
     let content: string;
+    let omitsZeros = false;
     switch (detectDrawingFormat(bytes)) {
         case "dxf":
             content = new TextDecoder("utf-8").decode(bytes);
@@ -50,6 +51,7 @@ export async function readDrawingBytes(
             const { DwgReadError, dwgToDxf } = await import("@draftworks/wasm/src/dwg");
             try {
                 content = await dwgToDxf(bytes, options);
+                omitsZeros = true;
             } catch (error) {
                 if (error instanceof DwgReadError) return { ok: false, reason: "dwgUnreadable" };
                 return { ok: false, reason: "error", message: String(error) };
@@ -67,7 +69,7 @@ export async function readDrawingBytes(
     }
 
     try {
-        return { ok: true, drawing: readDxf(content) };
+        return { ok: true, drawing: readDxf(content, { omitsZeros }) };
     } catch (error) {
         if (error instanceof DxfParseError) return { ok: false, reason: "notDrawing" };
         return { ok: false, reason: "error", message: String(error) };

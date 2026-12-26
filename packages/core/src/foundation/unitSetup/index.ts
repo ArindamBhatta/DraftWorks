@@ -8,6 +8,7 @@
  * infrastructure that owes nothing to CAD.
  */
 
+export * from "./defaults";
 export * from "./dimensionStyle";
 export * from "./dimensionText";
 export * from "./drawingSetup";

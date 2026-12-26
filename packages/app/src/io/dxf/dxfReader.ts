@@ -140,12 +140,20 @@ const BINARY_SENTINEL = "AutoCAD Binary DXF";
 
 export class DxfParseError extends Error {}
 
+export interface DxfReadOptions {
+    /**
+     * The text was made by LibreDWG from a DWG. It leaves out dimension style values that
+     * are 0, so a style with no decimals would otherwise be read as having DXF's default 4.
+     */
+    omitsZeros?: boolean;
+}
+
 /**
  * Parses `content` into a drawing. Throws `DxfParseError` only for input that is not
  * ASCII DXF at all; anything that parses at all yields a drawing, with entity types it
  * has no record for listed in `unsupported` rather than failing the whole file.
  */
-export function readDxf(content: string): DxfDrawing {
+export function readDxf(content: string, options: DxfReadOptions = {}): DxfDrawing {
     if (content.startsWith(BINARY_SENTINEL)) {
         throw new DxfParseError("binary");
     }
@@ -166,7 +174,7 @@ export function readDxf(content: string): DxfDrawing {
                 i = readHeader(tags, i + 2, drawing);
                 break;
             case "TABLES":
-                i = readTables(tags, i + 2, drawing);
+                i = readTables(tags, i + 2, drawing, options);
                 break;
             case "BLOCKS":
                 i = readBlocks(tags, i + 2, drawing, unsupported);
@@ -203,12 +211,17 @@ function readHeader(tags: DxfTag[], start: number, drawing: DxfDrawing): number 
         } else if (variable === "$LUNITS" && tag.code === 70) {
             const value = Number.parseInt(tag.value.trim(), 10);
             if (Number.isFinite(value)) drawing.lUnits = value;
+        } else if (variable === "$LUPREC" && tag.code === 70) {
+            const value = Number.parseInt(tag.value.trim(), 10);
+            if (Number.isFinite(value)) drawing.lengthPrecision = value;
+        } else if (variable === "$DIMSTYLE" && tag.code === 2) {
+            drawing.currentDimStyle = tag.value.trim() || undefined;
         }
     }
     return i;
 }
 
-function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing): number {
+function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing, options: DxfReadOptions): number {
     let i = start;
     for (; i < tags.length; i++) {
         const tag = tags[i];
@@ -225,7 +238,7 @@ function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing): number 
             }
         } else if (tableName === "DIMSTYLE") {
             for (const record of result.records) {
-                if (record.name === "DIMSTYLE") drawing.dimStyles.push(buildDimStyle(record.tags));
+                if (record.name === "DIMSTYLE") drawing.dimStyles.push(buildDimStyle(record.tags, options));
             }
         }
         i = result.end;
@@ -251,20 +264,28 @@ function buildLayer(tags: DxfTag[]): DxfLayerRecord {
     };
 }
 
-/** A size missing from the record has the default DXF documents for it, not zero. */
-function buildDimStyle(tags: DxfTag[]): DxfDimStyleRecord {
+/**
+ * A value missing from the record has the default DXF documents for it, not zero - unless
+ * the file was written by something that leaves out zeros.
+ */
+function buildDimStyle(tags: DxfTag[], { omitsZeros }: DxfReadOptions): DxfDimStyleRecord {
+    const value = (code: number, dxfDefault: number) => number(tags, code, omitsZeros ? 0 : dxfDefault);
     return {
         name: text(tags, 2),
-        scale: number(tags, 40, 1),
-        arrowSize: number(tags, 41, 0.18),
-        extensionOffset: number(tags, 42, 0.0625),
-        extensionBeyond: number(tags, 44, 0.18),
-        dimLineExtend: number(tags, 46, 0),
-        extensionLength: number(tags, 49, 1),
-        textHeight: number(tags, 140, 0.18),
-        centerMark: number(tags, 141, 0.09),
-        textGap: number(tags, 147, 0.09),
-        decimals: number(tags, 271, 4),
+        scale: value(40, 1),
+        arrowSize: value(41, 0.18),
+        extensionOffset: value(42, 0.0625),
+        extensionBeyond: value(44, 0.18),
+        dimLineExtend: value(46, 0),
+        extensionLength: value(49, 1),
+        textHeight: value(140, 0.18),
+        centerMark: value(141, 0.09),
+        textGap: value(147, 0.09),
+        decimals: value(271, 4),
+        lengthFormat: value(277, 0),
+        lengthFactor: value(144, 1),
+        roundOff: value(45, 0),
+        zeroSuppression: value(78, 0),
     };
 }
 

@@ -1,7 +1,9 @@
 import type { IApplication } from "../application";
 import type { IDocument } from "../document";
-import { Logger, PubSub } from "../foundation";
+import { type IStorage, Logger, PubSub } from "../foundation";
+import type { Serialized } from "../serialize";
 import type { IService } from "../service";
+import { getAutosaveRemote, type IAutosaveRemote, RemoteRefusedError } from "./autosaveRemote";
 import { AutosaveScheduler, type AutosaveSchedulerOptions } from "./autosaveScheduler";
 import { AutosaveStore } from "./autosaveStore";
 
@@ -24,12 +26,13 @@ export class AutosaveService implements IService {
     }
 
     private readonly schedulers = new Map<IDocument, AutosaveScheduler>();
-    private store?: AutosaveStore;
+    private storage?: IStorage;
+    private syncing = false;
 
     constructor(private readonly options: AutosaveSchedulerOptions = {}) {}
 
     register(app: IApplication): void {
-        this.store = new AutosaveStore(app.storage);
+        this.storage = app.storage;
         Logger.info(`${AutosaveService.name} registed`);
     }
 
@@ -37,6 +40,7 @@ export class AutosaveService implements IService {
         AutosaveService.#instance = this;
         PubSub.default.sub("documentDirty", this.onDocumentDirty);
         PubSub.default.sub("documentClosed", this.onDocumentClosed);
+        PubSub.default.sub("cloudUserChanged", this.onOnline);
         globalThis.addEventListener?.("online", this.onOnline);
         // `pagehide` rather than `beforeunload`: it is the one that fires on mobile and
         // on bfcache eviction, where `beforeunload` is skipped outright.
@@ -47,6 +51,7 @@ export class AutosaveService implements IService {
     stop(): void {
         PubSub.default.remove("documentDirty", this.onDocumentDirty);
         PubSub.default.remove("documentClosed", this.onDocumentClosed);
+        PubSub.default.remove("cloudUserChanged", this.onOnline);
         globalThis.removeEventListener?.("online", this.onOnline);
         globalThis.removeEventListener?.("pagehide", this.onPageHide);
         this.schedulers.forEach((scheduler) => {
@@ -65,11 +70,13 @@ export class AutosaveService implements IService {
      * A scheduler that exists but has never been notified sits in `idle`.
      */
     schedulerOf(document: IDocument): AutosaveScheduler | undefined {
-        if (!this.store) return undefined;
+        if (!this.storage) return undefined;
 
         let scheduler = this.schedulers.get(document);
         if (!scheduler) {
-            scheduler = new AutosaveScheduler(document, this.store, this.options);
+            // A store each: it remembers the last drawing it wrote, so a shared one would
+            // hand one drawing's content to another's backup slot and upload.
+            scheduler = new AutosaveScheduler(document, new AutosaveStore(this.storage), this.options);
             this.schedulers.set(document, scheduler);
         }
         return scheduler;
@@ -98,15 +105,76 @@ export class AutosaveService implements IService {
         // pending autosave here would only rewrite what the user just decided about.
         this.schedulers.get(document)?.dispose();
         this.schedulers.delete(document);
+        // An upload its scheduler was holding back is still owed.
+        this.onOnline();
     };
 
     private readonly onOnline = () => {
-        this.schedulers.forEach((scheduler) => {
-            void scheduler.retrySync().catch((error) => {
-                Logger.warn("autosave failed to resync after reconnecting", error);
-            });
+        void this.syncQueued().catch((error) => {
+            Logger.warn("autosave failed to resync", error);
         });
     };
+
+    /**
+     * Uploads every drawing still owed to the cloud. Open ones go through their scheduler,
+     * so the indicator follows along; the rest are sent straight from the local store, or a
+     * drawing closed before its upload would wait until somebody opened it again.
+     */
+    private async syncQueued(): Promise<void> {
+        const remote = getAutosaveRemote();
+        const { storage } = this;
+        if (!storage || !remote || remote.available === false || this.syncing) return;
+
+        this.syncing = true;
+        try {
+            for (const id of await new AutosaveStore(storage).queued(remote.account)) {
+                const open = this.openScheduler(id);
+                if (open) await open.retrySync();
+                else await this.syncClosed(id, new AutosaveStore(storage), remote);
+            }
+        } finally {
+            this.syncing = false;
+        }
+    }
+
+    private async syncClosed(id: string, store: AutosaveStore, remote: IAutosaveRemote): Promise<void> {
+        const data = await store.readSaved(id);
+        try {
+            if (data !== undefined) await remote.push(id, data);
+        } catch (error) {
+            // A refused drawing stays queued: opening it is what lets the user settle it.
+            if (!(error instanceof RemoteRefusedError)) throw error;
+            Logger.warn(`the cloud refused ${id}: ${error.reason}`);
+            return;
+        }
+        await store.dequeueSync(id);
+    }
+
+    /** Whether this browser holds changes to `id` that are not in the cloud yet. */
+    async hasUnsentChanges(id: string): Promise<boolean> {
+        if (this.openScheduler(id)?.hasPendingWork) return true;
+        if (!this.storage) return false;
+        return new AutosaveStore(this.storage).isQueued(id, getAutosaveRemote()?.account);
+    }
+
+    private openScheduler(id: string): AutosaveScheduler | undefined {
+        for (const [document, scheduler] of this.schedulers) if (document.id === id) return scheduler;
+        return undefined;
+    }
+
+    /**
+     * Makes a drawing fetched from the cloud this browser's own copy. What was here before
+     * moves to the backup slot, as with any save. If the drawing is open, its autosave
+     * stops here so it cannot write the old content back; the caller then reopens it.
+     */
+    async adopt(id: string, name: string, data: Serialized): Promise<void> {
+        if (!this.storage) return;
+        this.openScheduler(id)?.dispose();
+        const store = new AutosaveStore(this.storage);
+        await store.save(id, data);
+        await store.touchRecent(id, name, Date.now());
+        await store.dequeueSync(id);
+    }
 
     private readonly onPageHide = () => {
         // Unload gives us no time to await anything, so this is best-effort: it starts
