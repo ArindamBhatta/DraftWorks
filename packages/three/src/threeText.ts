@@ -19,6 +19,7 @@ import {
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Constants } from "./constants";
 import type { IHighlightable } from "./highlightable";
+import { labelScale } from "./labelScale";
 import { ThreeHelper } from "./threeHelper";
 import type { ThreeVisualContext } from "./threeVisualContext";
 
@@ -47,6 +48,8 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
     private readonly _label: CSS2DObject;
     private readonly _hitPlane: Mesh;
     private _pixelsPerUnit = 0;
+    /** The CSS scale on the element, which its offset size does not include. */
+    private _scale = 1;
     private _highlighted = false;
 
     constructor(
@@ -110,9 +113,7 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
             this._inner.style.bottom = "0px";
             this._inner.style.transformOrigin = "0 100%";
         }
-        // Screen Y runs downwards, so a counter-clockwise drawing rotation is a
-        // negative CSS one.
-        this._inner.style.transform = `rotate(${-this.annotation.rotation}deg)`;
+        this.applyTransform();
 
         this._label.position.set(position.x, position.y, position.z);
 
@@ -121,6 +122,12 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
         this._pixelsPerUnit = 0;
         if (this.updateScale(pixelsPerUnit)) this.fitHitPlane();
         else this.layoutHitPlane(this.annotation.layout());
+    }
+
+    private applyTransform() {
+        // Screen Y runs downwards, so a counter-clockwise drawing rotation is a
+        // negative CSS one.
+        this._inner.style.transform = `rotate(${-this.annotation.rotation}deg) scale(${this._scale})`;
     }
 
     private annotationColor(): string {
@@ -142,11 +149,15 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
         this._pixelsPerUnit = pixelsPerUnit;
 
         // No floor or ceiling here: the text has to keep shrinking and growing with the
-        // rest of the drawing, the way real CAD text does.
-        this._inner.style.fontSize = `${this.annotation.height * pixelsPerUnit}px`;
+        // rest of the drawing, the way real CAD text does. The browser may have a floor
+        // of its own, which labelScale gets round.
+        const { fontPx, scale } = labelScale(this.annotation.height * pixelsPerUnit);
+        this._scale = scale;
+        this._inner.style.fontSize = `${fontPx}px`;
         this._inner.style.width = this.annotation.isMultiline
-            ? `${this.annotation.boxWidth * pixelsPerUnit}px`
+            ? `${(this.annotation.boxWidth * pixelsPerUnit) / scale}px`
             : "";
+        this.applyTransform();
         return true;
     }
 
@@ -161,8 +172,8 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
      */
     private measure(pixelsPerUnit: number): { width: number; height: number } {
         const estimate = this.annotation.layout();
-        const width = this._inner.offsetWidth / pixelsPerUnit;
-        const height = this._inner.offsetHeight / pixelsPerUnit;
+        const width = (this._inner.offsetWidth * this._scale) / pixelsPerUnit;
+        const height = (this._inner.offsetHeight * this._scale) / pixelsPerUnit;
         return width > 0 && height > 0 ? { width, height } : estimate;
     }
 

@@ -63,13 +63,15 @@ describe("lineGeometry", () => {
 });
 
 describe("label size", () => {
-    /** The label's font size after the view has zoomed to `pixelsPerUnit`. */
-    const fontPxAt = (dimension: ThreeDimension, pixelsPerUnit: number) => {
+    /** The label's size on screen - font size times CSS scale - at a zoom of `pixelsPerUnit`. */
+    const drawnPxAt = (dimension: ThreeDimension, pixelsPerUnit: number) => {
         dimension.updateScale(pixelsPerUnit);
         const label = dimension.children.find((child) => "element" in child) as unknown as {
             element: HTMLElement;
         };
-        return Number.parseFloat(label.element.style.fontSize);
+        const inner = label.element.firstElementChild as HTMLElement;
+        const scale = Number(/scale\(([^)]+)\)/.exec(inner.style.transform)?.[1]);
+        return Number.parseFloat(label.element.style.fontSize) * scale;
     };
 
     /**
@@ -92,7 +94,9 @@ describe("label size", () => {
         const { textHeight, overallScale } = DimensionSetup.settings;
 
         for (const pixelsPerUnit of [0.001, 1, 1000]) {
-            expect(fontPxAt(dimension, pixelsPerUnit)).toBeCloseTo(textHeight * overallScale * pixelsPerUnit);
+            expect(drawnPxAt(dimension, pixelsPerUnit)).toBeCloseTo(
+                textHeight * overallScale * pixelsPerUnit,
+            );
         }
         dimension.dispose();
     });
