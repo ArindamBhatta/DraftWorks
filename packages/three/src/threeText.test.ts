@@ -36,15 +36,31 @@ describe("ThreeText.updateScale", () => {
     test("resizes without measuring; measuring is left to fitHitPlane", () => {
         const { text, inner, reads } = createText();
 
-        expect(text.updateScale(10)).toBe(true);
-        expect(inner.style.fontSize).toBe("20px");
+        expect(text.updateScale(20)).toBe(true);
+        expect(inner.style.fontSize).toBe("40px");
         expect(reads()).toBe(0);
 
         text.fitHitPlane();
         expect(reads()).toBeGreaterThan(0);
         const plane = text.wholeVisual()[0];
-        expect(plane.scale.x).toBeCloseTo(8);
-        expect(plane.scale.y).toBeCloseTo(2);
+        expect(plane.scale.x).toBeCloseTo(4);
+        expect(plane.scale.y).toBeCloseTo(1);
+        text.dispose();
+    });
+
+    /** Android's WebView draws no font below 8px, so tiny text is scaled down instead. */
+    test("keeps shrinking below the browser's minimum font size", () => {
+        const { text, inner } = createText();
+
+        text.updateScale(1.5);
+        expect(inner.style.fontSize).toBe("24px");
+        expect(inner.style.transform).toContain("scale(0.125)");
+
+        // 80 x 20 laid out, drawn at an eighth of that.
+        text.fitHitPlane();
+        const plane = text.wholeVisual()[0];
+        expect(plane.scale.x).toBeCloseTo(10 / 1.5);
+        expect(plane.scale.y).toBeCloseTo(2.5 / 1.5);
         text.dispose();
     });
 

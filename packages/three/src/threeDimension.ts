@@ -17,6 +17,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Constants } from "./constants";
 import type { IHighlightable } from "./highlightable";
+import { labelScale } from "./labelScale";
 import { applyLineType, selectedEdgeMaterial } from "./materials";
 import { ThreeHelper } from "./threeHelper";
 import type { ThreeVisualContext } from "./threeVisualContext";
@@ -74,6 +75,8 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
     private readonly _extensionMaterial: LineMaterial;
     private readonly _arrowMaterial: MeshBasicMaterial;
     private _lastFontPx = -1;
+    private _labelDegrees = 0;
+    private _labelScale = 1;
     /** The style's own colours, so unhighlighting restores them rather than the default. */
     private _dimColor = NORMAL_COLOR;
     private _extColor = NORMAL_COLOR;
@@ -152,9 +155,13 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
             this._label.position.set(x, y, z);
             // Screen Y runs down and the drawing's runs up, so an in-plane counter-
             // clockwise rotation is a clockwise one on screen.
-            const degrees = (-geometry.textRotation * 180) / Math.PI;
-            this._labelInner.style.transform = `rotate(${degrees}deg)`;
+            this._labelDegrees = (-geometry.textRotation * 180) / Math.PI;
+            this.applyLabelTransform();
         }
+    }
+
+    private applyLabelTransform() {
+        this._labelInner.style.transform = `rotate(${this._labelDegrees}deg) scale(${this._labelScale})`;
     }
 
     /** DIMCLRD/DIMCLRE/DIMLWD/DIMLWE/DIMLTYPE/DIMLTEX1 - how the line work is drawn. */
@@ -185,7 +192,8 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
      */
     private renderLabel(label: DimensionLabel | undefined, style: DimensionSettings) {
         this._labelInner.replaceChildren();
-        this._labelInner.style.display = "inline-flex";
+        // Not inline-flex: that sits on a text baseline, off the centre the label is scaled about.
+        this._labelInner.style.display = "flex";
         this._labelInner.style.flexDirection = "column";
         this._labelInner.style.alignItems = "center";
         this._labelInner.style.lineHeight = "1.1";
@@ -261,7 +269,10 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
         const px = style.textHeight * style.overallScale * pixelsPerUnit;
         if (px === this._lastFontPx) return;
         this._lastFontPx = px;
-        this._labelElement.style.fontSize = `${px}px`;
+        const { fontPx, scale } = labelScale(px);
+        this._labelScale = scale;
+        this._labelElement.style.fontSize = `${fontPx}px`;
+        this.applyLabelTransform();
     }
 
     /**
