@@ -2,9 +2,12 @@
  * How CivilSite wants the drawing shown:
  * - `view` - the phone viewer (Project → Drawings).
  * - `pick` - the phone viewer plus the pour area tool (Pour).
+ * - `bbs` - as `pick`, and the drawing's words go along too (Bar bending schedule).
  * - undefined - the full editor.
  */
-export type HostMode = "view" | "pick";
+export type HostMode = "view" | "pick" | "bbs";
+
+const MODES: readonly string[] = ["view", "pick", "bbs"] satisfies HostMode[];
 
 export interface StartupParams {
     readonly plugins: string[];
@@ -23,6 +26,6 @@ export function parseStartupParams(search: string): StartupParams {
         plugins: params.getAll("plugin").filter((x) => x.trim().length > 0),
         fileUrl: params.get("url") ?? params.get("model") ?? undefined,
         host,
-        mode: host === "civilsite" && (mode === "view" || mode === "pick") ? mode : undefined,
+        mode: host === "civilsite" && mode && MODES.includes(mode) ? (mode as HostMode) : undefined,
     };
 }

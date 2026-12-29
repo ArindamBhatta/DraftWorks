@@ -68,7 +68,7 @@ function fakeApp(adds: number, unit?: string) {
     return { app, opened };
 }
 
-async function openWith(adds: number, response: Response | Error, unit?: string) {
+async function openWith(adds: number, response: Response | Error, unit?: string, first?: () => object) {
     const sent: unknown[] = [];
     const { app, opened } = fakeApp(adds, unit);
     const realFetch = globalThis.fetch;
@@ -77,9 +77,12 @@ async function openWith(adds: number, response: Response | Error, unit?: string)
         return response;
     }) as typeof fetch;
     try {
-        await openForHost(app, "https://x.supabase.co/storage/v1/object/sign/drawings/p1/d7.dwg?token=t", {
-            postMessage: (m) => sent.push(JSON.parse(m)),
-        });
+        await openForHost(
+            app,
+            "https://x.supabase.co/storage/v1/object/sign/drawings/p1/d7.dwg?token=t",
+            { postMessage: (m) => sent.push(JSON.parse(m)) },
+            first,
+        );
     } finally {
         globalThis.fetch = realFetch;
     }
@@ -90,6 +93,14 @@ test("the app's drawing opens in a new drawing named after the file, and says so
     const { sent, opened } = await openWith(3, new Response("dwg bytes"));
     expect(opened).toEqual(["d7.dwg"]);
     expect(sent).toEqual([{ type: "opened" }]);
+});
+
+test("in bbs mode the words go just before opened, and never for a file that failed", async () => {
+    const words = () => ({ type: "words", words: [], more: false });
+    const { sent } = await openWith(3, new Response("dwg bytes"), undefined, words);
+    expect(sent).toEqual([{ type: "words", words: [], more: false }, { type: "opened" }]);
+    const bad = await openWith(0, new Response("not a drawing"), undefined, words);
+    expect(bad.sent).toEqual([{ type: "failed", reason: "nothing could be read from the file" }]);
 });
 
 test("a download that fails, or a file nothing can be read from, is reported as failed", async () => {
