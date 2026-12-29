@@ -79,7 +79,7 @@ export interface Traced {
 
 /**
  * The phone viewer: DraftWorks opened on a phone, or by CivilSite with `mode=view` or
- * `mode=pick`. The drawing fills the screen, one finger pans, and four chips along the
+ * `mode=pick` / `mode=bbs`. The drawing fills the screen, one finger pans, and four chips along the
  * bottom hold what a site engineer needs:
  *
  * - **Measure**: AutoCAD's dimensions - Linear, Aligned, Object, Radius - and a
@@ -112,11 +112,11 @@ export class Viewer {
         useViewerCss();
 
         this.measure = new MeasureTools(this);
-        this.area = new AreaPanel(this, mode === "pick", channel);
+        this.area = new AreaPanel(this, mode !== "view", channel);
         this.chips = new ChipBar([
             { label: "phone.chip.measure", onTap: this.openMeasure },
             { label: "phone.chip.view", onTap: this.openView },
-            { label: "phone.chip.area", onTap: this.toggleArea, primary: mode === "pick" },
+            { label: "phone.chip.area", onTap: this.toggleArea, primary: mode !== "view" },
             ...(open ? [{ label: "phone.chip.open" as I18nKeys, onTap: open }] : []),
         ]);
 

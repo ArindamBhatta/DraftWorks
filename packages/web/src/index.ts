@@ -6,6 +6,7 @@ import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
 import { isPhoneScreen, PhoneStart } from "./viewer/phoneStart";
 import { Viewer } from "./viewer/viewer";
+import { wordsMessage } from "./viewer/words";
 
 //step1: creating an instance of Loading class
 const loading = new Loading();
@@ -19,15 +20,17 @@ async function handleApplicationBuilt(app: IApplication) {
 
     const { plugins, fileUrl, host, mode } = parseStartupParams(window.location.search);
     const channel = civilSiteChannel(host);
-    // mode=view / mode=pick: the phone viewer. With a host but no mode, the full
-    // editor - and no send button: only pick mode sends anything back. Its Open chip
+    // mode=view / mode=pick / mode=bbs: the phone viewer. With a host but no mode, the full
+    // editor - and no send button: only pick and bbs mode send anything back. Its Open chip
     // can pick another drawing from the phone; CivilSite hears about it as it does
     // about the one it gave.
     const send = (message: object) => channel?.postMessage(JSON.stringify(message));
+    const words = mode === "bbs" ? () => wordsMessage(app.activeView?.document) : undefined;
     const hostStart = mode
         ? new PhoneStart(
               app,
               () => {
+                  if (words) send(words());
                   send({ type: "opened" });
                   viewer?.refresh();
               },
@@ -62,7 +65,7 @@ async function handleApplicationBuilt(app: IApplication) {
     }
     if (fileUrl) {
         Logger.info(`loading file from: ${fileUrl}`);
-        if (channel) await openForHost(app, fileUrl, channel);
+        if (channel) await openForHost(app, fileUrl, channel, words);
         else await app.loadFileFromUrl(fileUrl);
         viewer?.refresh();
         // Opening someone's drawing is not the moment to ask how a new one should be

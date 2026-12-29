@@ -34,6 +34,7 @@ afterEach(() => {
 test("mode is read only with host=civilsite", () => {
     expect(parseStartupParams("?host=civilsite&mode=view&url=a.dwg").mode).toBe("view");
     expect(parseStartupParams("?host=civilsite&mode=pick&url=a.dwg").mode).toBe("pick");
+    expect(parseStartupParams("?host=civilsite&mode=bbs&url=a.dwg").mode).toBe("bbs");
     expect(parseStartupParams("?host=civilsite&url=a.dwg").mode).toBeUndefined();
     expect(parseStartupParams("?host=civilsite&mode=edit&url=a.dwg").mode).toBeUndefined();
     // The laptop link has no viewer.

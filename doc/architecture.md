@@ -158,6 +158,9 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
     mode the total, with beams, is sent back through the `CivilSite` channel.
   - **Open**: another drawing.
 
+  `&mode=bbs` is pick mode for the bar bending schedule: it also sends every line of
+  text with its position (`words.ts`) just before it says the drawing is open.
+
   Nothing the viewer draws is saved. DraftWorks itself opened on a phone
   (`viewer/phoneStart.ts`) only ever shows that viewer, never the editor's drawing
   tools: it asks for a drawing, and saying no leaves the empty viewer (the Open chip

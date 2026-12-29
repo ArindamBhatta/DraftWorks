@@ -13,7 +13,7 @@ import {
 
 /**
  * CivilSite (the site engineers' Android app) opens DraftWorks in a WebView with
- * `?host=civilsite&mode=view|pick&url=<drawing>` (see startupParams.ts). The app adds a
+ * `?host=civilsite&mode=view|pick|bbs&url=<drawing>` (see startupParams.ts). The app adds a
  * JavaScript channel named `CivilSite`; DraftWorks answers through it. Messages (JSON
  * strings):
  *
@@ -38,6 +38,12 @@ import {
  *   correction. The top-level `areaMm2` and `lengthMm` sum the parts as sent, so they are
  *   only real sizes when every part is `ok`. Points are multiplied from the drawing's
  *   origin: parts with different factors do not line up with each other.
+ * - `{ "type": "words", "words": [{ "t", "x", "y", "w", "h", "r" }, ...], "more": boolean }` -
+ *   only in `mode=bbs`, and always just before `opened`: every line of text on the
+ *   drawing with its place in mm as drawn, so the app can tell a structural sheet from an
+ *   architectural one, count the marks in an area and read a schedule. An `opened` with no
+ *   `words` before it means this DraftWorks is older than `mode=bbs`. See viewer/words.ts.
+ *   `pick` is sent in this mode too, unchanged.
  */
 export interface HostChannel {
     postMessage(message: string): void;
@@ -100,10 +106,17 @@ export function measureShapes(shapes: IShape[], mmPerUnit: number): Measure {
  * into the drawing DraftWorks reopened from its last session: that would mix two
  * drawings, and a failed load would leave the old one on screen looking like the new.
  */
-export async function openForHost(app: IApplication, url: string, channel: HostChannel): Promise<void> {
+export async function openForHost(
+    app: IApplication,
+    url: string,
+    channel: HostChannel,
+    /** Sent just before `opened`: the words, in `mode=bbs`. */
+    first?: () => object,
+): Promise<void> {
     const send = (message: object) => channel.postMessage(JSON.stringify(message));
     try {
         await openForMeasuring(app, await fetchDrawing(url));
+        if (first) send(first());
         send({ type: "opened" });
     } catch (error) {
         send({ type: "failed", reason: error instanceof Error ? error.message : String(error) });

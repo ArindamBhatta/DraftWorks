@@ -73,8 +73,9 @@ function colorOf(part: Part): number {
  * concrete already cast). Every part stays drawn in its colour, and the net area sums
  * them, subtracted ones taken off.
  *
- * In pick mode (`mode=pick`) the same total is CivilSite's pour: beams can be added, and
- * "Use this area" sends it back - see pickMessage. Each part is first checked against
+ * In pick mode (`mode=pick`, `mode=bbs`) the same total is CivilSite's pour or bar
+ * bending schedule: beams can be added, and "Use this area" sends it back - see
+ * pickMessage. Each part is first checked against
  * written dimensions, because a drawing may not be drawn at real size.
  */
 export class AreaPanel {
