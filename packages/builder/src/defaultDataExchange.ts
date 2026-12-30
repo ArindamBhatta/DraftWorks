@@ -1,14 +1,12 @@
 import {
     addChildren,
-    DXF_UNITS,
     dimensionStylesForExport,
+    drawnUnit,
     dxfToNodes,
     nodesToDxf,
-    unitIsUnclear,
     writeDxf,
 } from "@draftworks/app";
 import {
-    type AskImportUnit,
     type BaseUnit,
     type FolderNode,
     I18n,
@@ -66,14 +64,9 @@ export class DefaultDataExchange implements IDataExchange {
     /** Decodes and parses files off the main thread - see DrawingReader. */
     private readonly reader = new DrawingReader();
 
-    async import(
-        document: IDocument,
-        files: FileList | File[],
-        progress?: ProgressReporter,
-        askUnit?: AskImportUnit,
-    ): Promise<void> {
+    async import(document: IDocument, files: FileList | File[], progress?: ProgressReporter): Promise<void> {
         for (const file of files) {
-            await this.importSingleFile(document, file, progress, askUnit);
+            await this.importSingleFile(document, file, progress);
         }
     }
 
@@ -81,7 +74,6 @@ export class DefaultDataExchange implements IDataExchange {
         document: IDocument,
         file: File,
         progress?: ProgressReporter,
-        askUnit?: AskImportUnit,
     ): Promise<void> {
         this.lastImportUnit = undefined;
         let read: DrawingReadResult;
@@ -98,21 +90,10 @@ export class DefaultDataExchange implements IDataExchange {
 
         let result: ReturnType<typeof dxfToNodes>;
         try {
-            const { drawing } = read;
-            this.lastImportUnit = (Object.keys(DXF_UNITS) as (keyof typeof DXF_UNITS)[]).find(
-                (unit): unit is BaseUnit => unit !== "unitless" && DXF_UNITS[unit] === drawing.insUnits,
-            );
-            let unit: BaseUnit | undefined;
-            if (askUnit && drawing.entities.length > 0 && unitIsUnclear(drawing)) {
-                unit = await askUnit(file.name, this.lastImportUnit);
-                if (unit === undefined) return;
-                this.lastImportUnit = unit;
-            }
-            result = dxfToNodes(document, drawing, file.name, {
-                deferChildren: true,
-                unit,
-                opening: document.modelManager.rootNode.size() === 0,
-            });
+            this.lastImportUnit = drawnUnit(read.drawing);
+            const opening = document.modelManager.rootNode.size() === 0;
+            result = dxfToNodes(document, read.drawing, file.name, { deferChildren: true, opening });
+            if (opening) document.lastView = read.drawing.lastView;
         } catch (error) {
             PubSub.default.pub("showToast", "error.default:{0}", String(error));
             return;
@@ -132,16 +113,8 @@ export class DefaultDataExchange implements IDataExchange {
         await this.addInSlices(result.node, result.children, progress);
         document.visual.update();
 
-        // One message for both, because a second toast replaces the first.
         const skipped = result.unsupported.join(", ");
-        const newUnit = result.newUnits && `${result.newUnits.type} (${result.newUnits.baseUnit})`;
-        if (newUnit && skipped) {
-            PubSub.default.pub("showToast", "toast.import.unitChangedAndSkipped:{0}{1}", newUnit, skipped);
-        } else if (newUnit) {
-            PubSub.default.pub("showToast", "toast.import.unitChanged:{0}", newUnit);
-        } else if (skipped) {
-            PubSub.default.pub("showToast", "toast.import.skippedEntities:{0}", skipped);
-        }
+        if (skipped) PubSub.default.pub("showToast", "toast.import.skippedEntities:{0}", skipped);
     }
 
     /**

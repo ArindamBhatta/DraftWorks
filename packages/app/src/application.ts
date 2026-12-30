@@ -29,7 +29,7 @@ import {
 } from "@draftworks/core";
 import { Document } from "./document";
 import { PluginManager } from "./pluginManager";
-import { fileNameFromUrl, importFiles } from "./utils";
+import { fileNameFromUrl, importFiles, openFiles, showLastView } from "./utils";
 
 export interface ApplicationOptions {
     visualFactory: IVisualFactory;
@@ -164,7 +164,7 @@ export class Application extends Observable implements IApplication {
         }
         const { opens, imports, plugins } = this.groupFiles(files);
         this.loadPluginsWithLoading(plugins);
-        this.loadDocumentsWithLoading(opens);
+        openFiles(this, opens);
         importFiles(this, imports);
     }
 
@@ -174,21 +174,6 @@ export class Application extends Observable implements IApplication {
             async () => {
                 for (const pluginFile of plugins) {
                     await this.pluginManager.loadFromFile(pluginFile);
-                }
-            },
-            "toast.excuting{0}",
-            I18n.translate("command.doc.open"),
-        );
-    }
-
-    private loadDocumentsWithLoading(opens: File[]) {
-        PubSub.default.pub(
-            "showPermanent",
-            async () => {
-                for (const file of opens) {
-                    const json: Serialized = JSON.parse(await file.text());
-                    await this.loadDocument(json);
-                    this.activeView?.cameraController.fitContent();
                 }
             },
             "toast.excuting{0}",
@@ -227,6 +212,7 @@ export class Application extends Observable implements IApplication {
     async openDocument(id: string): Promise<IDocument | undefined> {
         const document = await Document.open(this, id);
         await this.createActiveView(document);
+        if (document) showLastView(this);
         return document;
     }
 
@@ -235,7 +221,11 @@ export class Application extends Observable implements IApplication {
         const document = new Document(this, name);
         const lightGray = new Material({ document, name: "LightGray", color: 0xdedede });
         const deepGray = new Material({ document, name: "DeepGray", color: 0x898989 });
+        // Not an edit: it would have autosave upload a blank drawing, and give undo a first
+        // step that does nothing the user can see.
+        document.history.disabled = true;
         document.modelManager.materials.push(lightGray, deepGray);
+        document.history.disabled = false;
         await this.createActiveView(document);
         return document;
     }
@@ -243,6 +233,7 @@ export class Application extends Observable implements IApplication {
     async loadDocument(data: Serialized): Promise<IDocument | undefined> {
         const document = await Document.load(this, data);
         await this.createActiveView(document);
+        if (document) showLastView(this);
         return document;
     }
 
@@ -260,7 +251,8 @@ export class Application extends Observable implements IApplication {
 
             const blob = await response.blob();
             const file = new File([blob], filename, { type: blob.type });
-            await this.importFiles([file]);
+            // Its own drawing, never added to the one reopened from last time.
+            openFiles(this, [file]);
         }).catch((err) => {
             Logger.error(err);
         });

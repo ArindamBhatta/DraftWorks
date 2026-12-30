@@ -57,6 +57,7 @@ interface KnownRevision {
 export class SupabaseCloud implements ICloud, IAutosaveRemote {
     #user: CloudUser | undefined;
     #justSignedIn = false;
+    #started: Promise<void> | undefined;
     #client: Promise<SupabaseClient> | undefined;
 
     constructor(
@@ -86,7 +87,19 @@ export class SupabaseCloud implements ICloud, IAutosaveRemote {
      * Picks up a session from last time, or the one Google just sent the user back with.
      * Loads nothing when there is neither, so people who never sign in never pay for it.
      */
-    async start(): Promise<void> {
+    start(): Promise<void> {
+        this.#started ??= this.restore();
+        return this.#started;
+    }
+
+    async isSignedOut(): Promise<boolean> {
+        // A failure is reported by whoever called start. The stored session is what counts:
+        // Supabase deletes it when it is no longer good, and keeps it when it cannot tell.
+        await this.start().catch(() => {});
+        return this.#user === undefined && localStorage.getItem(SESSION_KEY) === null;
+    }
+
+    private async restore(): Promise<void> {
         this.#justSignedIn = new URLSearchParams(window.location.search).has("code");
         if (!this.#justSignedIn && localStorage.getItem(SESSION_KEY) === null) return;
         await this.client();

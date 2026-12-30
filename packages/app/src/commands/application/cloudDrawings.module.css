@@ -86,3 +86,28 @@
 .button:hover {
     background-color: var(--button-secondary-hover);
 }
+
+.primary {
+    padding: 9px 18px;
+    border: none;
+    border-radius: 4px;
+    background-color: var(--primary-color);
+    color: var(--title-checked);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.primary:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.error {
+    margin: 0;
+    line-height: 1.5;
+    font-weight: bold;
+}
+
+.root [hidden] {
+    display: none;
+}

@@ -236,6 +236,10 @@ function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing, options:
             for (const record of result.records) {
                 if (record.name === "LAYER") drawing.layers.push(buildLayer(record.tags));
             }
+        } else if (tableName === "VPORT") {
+            // A window split into several has several; the first is the one that was in use.
+            const active = result.records.find(({ tags }) => text(tags, 2).toUpperCase() === "*ACTIVE");
+            if (active) drawing.lastView = buildLastView(active.tags);
         } else if (tableName === "DIMSTYLE") {
             for (const record of result.records) {
                 if (record.name === "DIMSTYLE") drawing.dimStyles.push(buildDimStyle(record.tags, options));
@@ -244,6 +248,18 @@ function readTables(tags: DxfTag[], start: number, drawing: DxfDrawing, options:
         i = result.end;
     }
     return i;
+}
+
+/** Undefined for a view that is not a plain plan view, which is the only kind there is here. */
+function buildLastView(tags: DxfTag[]): DxfDrawing["lastView"] {
+    const isPlan = number(tags, 16, 0) === 0 && number(tags, 26, 0) === 0 && number(tags, 36, 1) > 0;
+    // The centre (12, 22) is measured from the view's target (17, 27).
+    const x = number(tags, 12, 0) + number(tags, 17, 0);
+    const y = number(tags, 22, 0) + number(tags, 27, 0);
+    const height = number(tags, 40, 0);
+    // Programs that have no view to save, this one included, write one centred on the origin.
+    if (!isPlan || number(tags, 51, 0) !== 0 || height <= 0 || (x === 0 && y === 0)) return undefined;
+    return { x, y, height };
 }
 
 function buildLayer(tags: DxfTag[]): DxfLayerRecord {

@@ -36,6 +36,12 @@ export interface ICloud {
     readonly user: CloudUser | undefined;
     /** Whether this page was opened by Google sending the user back from signing in. */
     readonly justSignedIn: boolean;
+    /**
+     * Whether there is nobody to work as until someone signs in. Waits for the session from
+     * last time to be checked; one that cannot be checked without a connection still counts
+     * as signed in, so losing the network never locks anybody out of their drawings.
+     */
+    isSignedOut(): Promise<boolean>;
     /** Leaves the page for Google's; the app starts again, signed in, on the way back. */
     signIn(): Promise<void>;
     signOut(): Promise<void>;

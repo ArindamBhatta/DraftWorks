@@ -2,6 +2,7 @@ import {
     AutosaveService,
     Constants,
     DrawingSetup,
+    type DrawingView,
     History,
     I18n,
     type IApplication,
@@ -29,6 +30,7 @@ export class Document extends Observable implements IDocument {
     readonly modelManager: ModelManager;
     userData: Record<string, unknown> = {};
     setup = DrawingSetup.capture();
+    lastView: DrawingView | undefined;
 
     /** False until the constructor has finished scaffolding. See the History wiring below. */
     #ready = false;
@@ -71,6 +73,7 @@ export class Document extends Observable implements IDocument {
     }
 
     serialize(): Serialized {
+        const view = this.application.views.find((x) => x.document === this);
         const serialized = {
             [InternalClassName]: "Document",
             version: __DOCUMENT_VERSION__,
@@ -79,6 +82,7 @@ export class Document extends Observable implements IDocument {
             models: this.modelManager.serialize(),
             userData: this.userData,
             setup: this.setup,
+            lastView: view?.cameraController.shown ?? this.lastView,
         };
         return serialized;
     }
@@ -161,6 +165,7 @@ export class Document extends Observable implements IDocument {
 
         const document = new Document(app, data["name"], data["id"]);
         document.history.disabled = true;
+        document.lastView = data["lastView"];
         if (data["userData"]) {
             document.userData = data["userData"];
         }

@@ -571,3 +571,22 @@ describe("rejecting what is not an ASCII DXF", () => {
         expect(() => readDxf("AC1015    binary junk")).toThrow(DxfParseError);
     });
 });
+
+describe("the view a drawing was left at", () => {
+    const viewOf = (body: string) =>
+        readDxf(
+            `${section("TABLES", `0 TABLE | 2 VPORT | 0 VPORT | 2 *Active | ${body} | 0 ENDTAB`)}${dxf("0 EOF")}`,
+        ).lastView;
+
+    test("its centre is measured from its target", () => {
+        const body = "12 42 | 22 350 | 17 -1000 | 27 -2000 | 16 0 | 26 0 | 36 1 | 40 500 | 51 0";
+        expect(viewOf(body)).toEqual({ x: -958, y: -1650, height: 500 });
+        // Turned, or seen from the side: nothing here can show that.
+        expect(viewOf(body.replace("51 0", "51 30"))).toBeUndefined();
+        expect(viewOf(body.replace("16 0", "16 1"))).toBeUndefined();
+    });
+
+    test("the placeholder our own exporter writes does not count as one", () => {
+        expect(readDxf(writeDxf(emptyDrawing())).lastView).toBeUndefined();
+    });
+});

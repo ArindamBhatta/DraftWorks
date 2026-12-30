@@ -200,3 +200,14 @@ test("on a shared computer, one person's drawing does not go to another's cloud"
         account: "ann",
     });
 });
+
+test("only someone with no session is asked to sign in", async () => {
+    // Offline, a session cannot be checked. Supabase keeps it, and so must we.
+    const offline = async () => {
+        throw new Error("network");
+    };
+    const cloud = () => new SupabaseCloud({ url: "", key: "" }, browserStorage(), offline);
+    expect(await cloud().isSignedOut()).toBe(false);
+    localStorage.clear();
+    expect(await cloud().isSignedOut()).toBe(true);
+});

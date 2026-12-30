@@ -113,3 +113,14 @@ describe("CameraController zoom", () => {
         expect(after.y).toBeCloseTo(before.y - 25, 6);
     });
 });
+
+test("a view can be left and come back to", () => {
+    const controller = controllerOf(drawing(2000));
+    const left = { x: 300, y: -200, height: 50 };
+    controller.show(left);
+    expect(controller.shown).toEqual(left);
+    expect(toScreen(controller, new Vector3(300, -200, 0)).x).toBeCloseTo(VIEW_WIDTH / 2);
+    controller.fitContent();
+    controller.show(left);
+    expect(controller.shown).toEqual(left);
+});

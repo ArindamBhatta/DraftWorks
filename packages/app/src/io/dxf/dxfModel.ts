@@ -298,6 +298,8 @@ export interface DxfDrawing {
     lUnits: number;
     /** $LUPREC, the decimal places lengths are shown to; for fractions, a power of two. */
     lengthPrecision?: number;
+    /** Where the drawing was left when it was saved, if that can be told. */
+    lastView?: { x: number; y: number; height: number };
     /** $DIMSTYLE, the style new dimensions take. */
     currentDimStyle?: string;
     /**

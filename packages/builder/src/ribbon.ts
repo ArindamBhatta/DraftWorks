@@ -190,8 +190,9 @@ export const DefaultRibbon: RibbonTabProfile[] = [
                 // The Autosave readout rides along here because this is the file group
                 // and there is no Save button any more - saving is automatic, and this is
                 // where a user goes looking for it before they believe that.
+                // Open gives a DWG its own drawing; Import adds one to the drawing on screen.
                 items: [
-                    "file.import",
+                    ["doc.new", "doc.open", "file.import"],
                     "file.export",
                     "file.plot",
                     "doc.share",
