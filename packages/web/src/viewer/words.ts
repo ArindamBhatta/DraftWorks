@@ -1,4 +1,5 @@
-import { type IDocument, layoutText, UnitSetup, XYZ } from "@draftworks/core";
+import { type DxfDrawing, type DxfEntity, drawnUnit, dxfToNodes } from "@draftworks/app";
+import { type IDocument, layoutText, TextAnnotation, UnitSetup, XYZ } from "@draftworks/core";
 import { visibleTexts } from "./objects";
 
 /**
@@ -67,17 +68,47 @@ export function wordsOf(texts: readonly PlacedText[], mmPerUnit: number): Word[]
 
 /** The `words` message. An empty list means the drawing has no text: a scan, or lines only. */
 export function wordsMessage(document: IDocument | undefined) {
-    const words = document
-        ? wordsOf(
-              visibleTexts(document).map((text) => ({
-                  content: text.content,
-                  position: text.position,
-                  height: text.height,
-                  boxWidth: text.boxWidth,
-                  direction: text.rotatedXAxis(),
-              })),
-              UnitSetup.millimetresPerUnit(),
-          )
-        : [];
+    return messageOf(document ? visibleTexts(document) : []);
+}
+
+/**
+ * The same message for a drawing that was read but not opened (`mode=check`). Only the
+ * texts become nodes, and none is added to `document`, so no shape is built or drawn: that
+ * is nearly all the work of opening a drawing, and a big one can fail on it.
+ */
+export function wordsOfDrawing(document: IDocument, drawing: DxfDrawing) {
+    const worded = (entities: DxfEntity[]) =>
+        entities.filter((e) => e.type === "text" || e.type === "insert");
+    const { children } = dxfToNodes(
+        document,
+        {
+            ...drawing,
+            entities: worded(drawing.entities),
+            blocks: drawing.blocks.map((b) => ({ ...b, entities: worded(b.entities) })),
+        },
+        document.name,
+        { deferChildren: true, opening: true },
+    );
+    // As openForMeasuring: a file that names no unit is in mm.
+    UnitSetup.configure({ baseUnit: drawnUnit(drawing) ?? "mm" });
+    const hidden = new Set(document.modelManager.layers.filter((l) => !l.visible).map((l) => l.id));
+    return messageOf(
+        children.filter(
+            (n): n is TextAnnotation => n instanceof TextAnnotation && n.visible && !hidden.has(n.layerId),
+        ),
+    );
+}
+
+function messageOf(texts: readonly TextAnnotation[]) {
+    const words = wordsOf(
+        texts.map((text) => ({
+            content: text.content,
+            position: text.position,
+            height: text.height,
+            boxWidth: text.boxWidth,
+            direction: text.rotatedXAxis(),
+        })),
+        UnitSetup.millimetresPerUnit(),
+    );
     return { type: "words" as const, words: words.slice(0, MAX_WORDS), more: words.length > MAX_WORDS };
 }

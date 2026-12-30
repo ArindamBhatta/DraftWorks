@@ -3,11 +3,13 @@
  * - `view` - the phone viewer (Project → Drawings).
  * - `pick` - the phone viewer plus the pour area tool (Pour).
  * - `bbs` - as `pick`, and the drawing's words go along too (Bar bending schedule).
+ * - `check` - no viewer and no link: the app hands over a file from the phone, and gets its
+ *   words back, before it accepts the drawing (Upload drawing).
  * - undefined - the full editor.
  */
-export type HostMode = "view" | "pick" | "bbs";
+export type HostMode = "view" | "pick" | "bbs" | "check";
 
-const MODES: readonly string[] = ["view", "pick", "bbs"] satisfies HostMode[];
+const MODES: readonly string[] = ["view", "pick", "bbs", "check"] satisfies HostMode[];
 
 export interface StartupParams {
     readonly plugins: string[];

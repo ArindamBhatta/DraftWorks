@@ -7,8 +7,8 @@ import {
 } from "@draftworks/core";
 
 import { Box3, Camera, MathUtils, type Object3D, OrthographicCamera, Sphere, Vector3 } from "three";
-
 import { Constants } from "./constants";
+import { mainBox } from "./mainBox";
 
 import type { ThreeGeometry } from "./threeGeometry";
 
@@ -169,10 +169,10 @@ export class CameraController extends Observable implements ICameraController {
         camera.bottom = -this._frustumHalfHeight;
     }
 
-    fitContent(): void {
+    fitContent(part: "all" | "main" = "all"): void {
         const context = this.view.document.visual.context as ThreeVisualContext;
         const content = this.sphereOf(context.visualShapes);
-        const focus = this.focusSphere(context, content);
+        const focus = this.focusSphere(context, content, part);
         const aspect = this._width / this._height;
 
         // Sized off the height, then widened when the viewport is taller than it is
@@ -208,10 +208,16 @@ export class CameraController extends Observable implements ICameraController {
     }
 
     /** What a fit should frame: the current selection, or the whole drawing. */
-    private focusSphere(context: ThreeVisualContext, content: Sphere) {
+    private focusSphere(context: ThreeVisualContext, content: Sphere, part: "all" | "main") {
         const shapes = this.view.document.selection.getSelectedVisualNodes();
         if (shapes.length === 0) {
-            return content;
+            if (part === "all") return content;
+            // Down to the lines and faces: an imported file is one group.
+            const boxes: Box3[] = [];
+            context.visualShapes.traverse((x) => {
+                if ("geometry" in x) boxes.push(new Box3().setFromObject(x));
+            });
+            return this.sphereOfBox(mainBox(boxes));
         }
 
         const box = new Box3();
