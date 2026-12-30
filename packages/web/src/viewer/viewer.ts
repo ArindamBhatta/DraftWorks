@@ -134,7 +134,7 @@ export class Viewer {
         this.clearResult();
         this.area.reset();
         this.applyNavigation(this.app.activeView);
-        setTimeout(this.fit, 250);
+        setTimeout(() => this.showMain(), 250);
     }
 
     get view(): IView | undefined {
@@ -179,12 +179,21 @@ export class Viewer {
         visual.defaultEventHandler.isEnabled = false;
     };
 
+    /** The Fit button. Already fitted, it takes in the sheets that lie far away too. */
     private readonly fit = () => {
-        const view = this.view;
-        if (!view) return;
-        view.cameraController.fitContent();
-        view.update();
+        const camera = this.view?.cameraController;
+        if (!camera) return;
+        const before = camera.shown;
+        this.showMain();
+        const { x, y, height } = camera.shown;
+        if (x === before.x && y === before.y && height === before.height) camera.fitContent();
+        this.view?.update();
     };
+
+    private showMain() {
+        this.view?.cameraController.fitContent("main");
+        this.view?.update();
+    }
 
     /** Panning is what one finger already does; this says so, until Done. */
     private readonly pan = () => {

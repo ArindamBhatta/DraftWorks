@@ -20,7 +20,11 @@ export interface ICameraController extends IPropertyChanged, IDisposable {
     /** The part of the drawing on screen, to come back to later. */
     readonly shown: DrawingView;
 
-    fitContent(): void;
+    /**
+     * Frames the drawing. `main` leaves out what lies so far away that the rest would be
+     * a speck: a file often holds a title sheet kilometres from its plans.
+     */
+    fitContent(part?: "all" | "main"): void;
     show(view: DrawingView): void;
     lookAt(eye: XYZLike, target: XYZLike, up: XYZLike): void;
     pan(dx: number, dy: number): void;

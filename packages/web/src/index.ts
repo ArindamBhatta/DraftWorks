@@ -2,6 +2,7 @@ import { offerCloudDrawings, requireSignIn } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
 import { civilSiteChannel, fetchDrawing, openForHost, openForMeasuring } from "./civilSite";
+import { answerWithWords, type FileReceiver, fileReceiver } from "./handedFile";
 import { Loading } from "./loading";
 import { parseStartupParams } from "./startupParams";
 import { isPhoneScreen, PhoneStart } from "./viewer/phoneStart";
@@ -25,6 +26,14 @@ async function handleApplicationBuilt(app: IApplication) {
     // can pick another drawing from the phone; CivilSite hears about it as it does
     // about the one it gave.
     const send = (message: object) => channel?.postMessage(JSON.stringify(message));
+    if (mode === "check") {
+        if (!channel) return;
+        (globalThis as { CivilSiteFile?: FileReceiver }).CivilSiteFile = fileReceiver(
+            (file) => void answerWithWords(app, file, channel),
+        );
+        send({ type: "ready" });
+        return;
+    }
     const words = mode === "bbs" ? () => wordsMessage(app.activeView?.document) : undefined;
     const hostStart = mode
         ? new PhoneStart(

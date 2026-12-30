@@ -124,3 +124,27 @@ test("a view can be left and come back to", () => {
     controller.show(left);
     expect(controller.shown).toEqual(left);
 });
+
+describe("CameraController fit", () => {
+    test("main frames the plans of an imported file, all takes in its far title sheet too", () => {
+        const file = new Object3D();
+        for (const [x, size] of [
+            [0, 1000],
+            [4_000_000, 60_000],
+            [4_070_000, 60_000],
+        ]) {
+            const sheet = new Mesh(new BoxGeometry(size, size, 0));
+            sheet.position.set(x, 0, 0);
+            file.add(sheet);
+        }
+        const content = new Object3D();
+        content.add(file);
+        content.updateMatrixWorld(true);
+        const controller = controllerOf(content);
+        expect(magnification(controller)).toBeGreaterThan(4_000_000);
+
+        controller.fitContent("main");
+        expect(controller.shown.x).toBeCloseTo(4_035_000, 0);
+        expect(magnification(controller)).toBeLessThan(200_000);
+    });
+});

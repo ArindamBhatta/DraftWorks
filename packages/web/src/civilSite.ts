@@ -13,7 +13,7 @@ import {
 
 /**
  * CivilSite (the site engineers' Android app) opens DraftWorks in a WebView with
- * `?host=civilsite&mode=view|pick|bbs&url=<drawing>` (see startupParams.ts). The app adds a
+ * `?host=civilsite&mode=view|pick|bbs|check&url=<drawing>` (see startupParams.ts). The app adds a
  * JavaScript channel named `CivilSite`; DraftWorks answers through it. Messages (JSON
  * strings):
  *
@@ -44,6 +44,10 @@ import {
  *   architectural one, count the marks in an area and read a schedule. An `opened` with no
  *   `words` before it means this DraftWorks is older than `mode=bbs`. See viewer/words.ts.
  *   `pick` is sent in this mode too, unchanged.
+ * - `{ "type": "ready" }` - only in `mode=check`, which has no `url`: DraftWorks is up, and
+ *   the app may hand over its file through `window.CivilSiteFile` (see handedFile.ts).
+ *   `words` and `opened`, or `failed`, answer it as above, but the drawing is only read for
+ *   its words and never shown. No `ready` means this DraftWorks is older than `mode=check`.
  */
 export interface HostChannel {
     postMessage(message: string): void;
@@ -148,7 +152,7 @@ export async function openForMeasuring(app: IApplication, file: File): Promise<v
     // unitless site drawing is taken as mm, which is what site drawings are in.
     UnitSetup.configure({ baseUnit: app.dataExchange.lastImportUnit ?? "mm" });
 
-    app.activeView?.cameraController.fitContent();
+    app.activeView?.cameraController.fitContent("main");
 }
 
 /**

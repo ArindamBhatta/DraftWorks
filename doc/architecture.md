@@ -151,7 +151,9 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
   - **Measure** (`measureTools.ts`): AutoCAD's Linear, Aligned, Object and Radius
     dimensions, laid out by `buildDimensionGeometry` but drawn as an overlay, and a
     polyline's length (tap it, or tap points along a wall).
-  - **View**: Fit and Pan.
+  - **View**: Fit and Pan. A drawing opens on its main part (`mainBox.ts` in
+    `packages/three`): a title sheet kilometres from the plans would turn both into
+    specks. Fit again takes in everything.
   - **Area** (`areaPanel.ts`): AutoCAD's AREA as a running total. Parts are added or
     subtracted by Corners, by Object (tap inside a closed shape: the smallest one
     around the tap, from `objects.ts`) or by Hatch (concrete already cast). In pick
@@ -160,6 +162,10 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
 
   `&mode=bbs` is pick mode for the bar bending schedule: it also sends every line of
   text with its position (`words.ts`) just before it says the drawing is open.
+
+  `&mode=check` has no `url` and no viewer. CivilSite hands over a file that is still
+  only on the phone (`handedFile.ts`) and gets the same words back, so it can refuse a
+  wrong drawing before anything is uploaded.
 
   Nothing the viewer draws is saved. DraftWorks itself opened on a phone
   (`viewer/phoneStart.ts`) only ever shows that viewer, never the editor's drawing
