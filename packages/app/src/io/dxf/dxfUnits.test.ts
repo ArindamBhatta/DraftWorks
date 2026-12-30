@@ -1,5 +1,6 @@
 import {
     DEFAULT_DIMENSION_SETTINGS,
+    type DimensionAnnotation,
     DimensionSetup,
     type IDocument,
     ObjectStorage,
@@ -8,7 +9,7 @@ import {
 import { beforeEach, expect, test } from "@rstest/core";
 import { DXF_LENGTH_FORMATS, DXF_UNITS, dxfVec, emptyDrawing } from "./dxfModel";
 import { dxfToNodes } from "./dxfToNodes";
-import { importUnits, unitIsUnclear } from "./dxfUnits";
+import { applyFileUnits, drawnUnit } from "./dxfUnits";
 
 beforeEach(() => {
     UnitSetup.configure({ type: "architectural", baseUnit: "in", precision: 16 });
@@ -22,16 +23,17 @@ beforeEach(() => {
 test("a millimetre file is measured, and written, in decimal millimetres", () => {
     expect(UnitSetup.formatLength(800)).toBe(`66'-8"`);
 
-    expect(importUnits(DXF_UNITS.mm)).toEqual({ type: "decimal", baseUnit: "mm" });
+    applyFileUnits("mm");
 
     expect(UnitSetup.settings).toEqual({ type: "decimal", baseUnit: "mm", precision: 4 });
     expect(DimensionSetup.formatLength(800)).toBe("800.0000");
 });
 
 test("every metric unit is written in decimal", () => {
-    for (const unit of ["cm", "m"] as const) {
+    for (const baseUnit of ["cm", "m"] as const) {
         UnitSetup.configure({ type: "architectural", baseUnit: "in", precision: 16 });
-        expect(importUnits(DXF_UNITS[unit])).toEqual({ type: "decimal", baseUnit: unit });
+        applyFileUnits(baseUnit, DXF_LENGTH_FORMATS.engineering);
+        expect(UnitSetup.settings).toMatchObject({ type: "decimal", baseUnit });
     }
 });
 
@@ -39,11 +41,11 @@ test("an inch or foot file is written in feet and inches", () => {
     UnitSetup.configure({ type: "decimal", baseUnit: "mm", precision: 4 });
     DimensionSetup.convertPrecision("architectural", "decimal");
 
-    expect(importUnits(DXF_UNITS.in)).toEqual({ type: "architectural", baseUnit: "in" });
-    expect(UnitSetup.settings.precision).toBe(16);
+    applyFileUnits("in");
+    expect(UnitSetup.settings).toEqual({ type: "architectural", baseUnit: "in", precision: 16 });
     expect(DimensionSetup.formatLength(30.5)).toBe(`2'-6 1/2"`);
 
-    expect(importUnits(DXF_UNITS.ft)).toEqual({ type: "architectural", baseUnit: "ft" });
+    applyFileUnits("ft");
     expect(DimensionSetup.formatLength(2.5)).toBe(`2'-6"`);
 });
 
@@ -51,35 +53,27 @@ test("every dimension style changes to decimal with the drawing", () => {
     DimensionSetup.createStyle("Eighths");
     DimensionSetup.modify("Eighths", { precision: 8 });
 
-    importUnits(DXF_UNITS.mm);
+    applyFileUnits("mm");
 
     // 1/8" is three places, not the eight that the same number would mean in decimal.
     expect(DimensionSetup.style("Standard")?.precision).toBe(4);
     expect(DimensionSetup.style("Eighths")?.precision).toBe(3);
 });
 
-test("a file already in the current units reports no change", () => {
-    expect(importUnits(DXF_UNITS.in)).toBeUndefined();
+test("a file in the current units keeps its precision", () => {
+    applyFileUnits("in");
     expect(DimensionSetup.style("Standard")?.precision).toBe(16);
 });
 
-test("a unitless file is written the way its $LUNITS says", () => {
-    expect(importUnits(DXF_UNITS.unitless, DXF_LENGTH_FORMATS.decimal)).toEqual({
-        type: "decimal",
-        baseUnit: "in",
-    });
+test("a file in a unit that cannot be set keeps the base unit, written as the file says", () => {
+    applyFileUnits(undefined, DXF_LENGTH_FORMATS.engineering);
+    expect(UnitSetup.settings).toMatchObject({ type: "engineering", baseUnit: "in" });
+    applyFileUnits(undefined);
+    expect(UnitSetup.settings).toMatchObject({ type: "decimal", baseUnit: "in" });
 });
 
-test("a unitless file that says nothing, or a unit that cannot be set, leaves the setting alone", () => {
-    const miles = 3;
-    for (const insUnits of [DXF_UNITS.unitless, miles]) {
-        expect(importUnits(insUnits)).toBeUndefined();
-        expect(UnitSetup.settings).toEqual({ type: "architectural", baseUnit: "in", precision: 16 });
-    }
-});
-
-/** Imports a drawing, and returns the base unit in force when its nodes were drawn. */
-function unitWhenDrawn(withContent: boolean) {
+/** Brings in one 800 mm dimension, and returns the base unit in force when it was drawn. */
+function importDimension(opening: boolean, withContent = true) {
     let unit: string | undefined;
     const document = {
         modelManager: {
@@ -93,8 +87,7 @@ function unitWhenDrawn(withContent: boolean) {
         history: { disabled: true },
     } as unknown as IDocument;
 
-    const drawing = emptyDrawing();
-    drawing.insUnits = DXF_UNITS.mm;
+    const drawing = file(DXF_UNITS.mm);
     if (withContent) {
         drawing.entities.push({
             type: "dimension",
@@ -108,22 +101,33 @@ function unitWhenDrawn(withContent: boolean) {
             normal: dxfVec(0, 0, 1),
         });
     }
-    const { newUnits } = dxfToNodes(document, drawing, "test.dxf");
-    return { unit, newUnits };
+    const { children } = dxfToNodes(document, drawing, "test.dxf", { opening });
+    return { unit, dimension: children[0] as DimensionAnnotation };
 }
 
 test("the unit is switched before the dimensions are drawn", () => {
     // A label is written when its dimension is drawn, and is not rewritten afterwards.
-    expect(unitWhenDrawn(true)).toEqual({ unit: "mm", newUnits: { type: "decimal", baseUnit: "mm" } });
+    const { unit, dimension } = importDimension(true);
+    expect(unit).toBe("mm");
+    expect(dimension.endPoint.x).toBe(800);
 });
 
-test("a file with nothing to import does not change the unit", () => {
-    expect(unitWhenDrawn(false).newUnits).toBeUndefined();
+test("a file with nothing in it does not change the unit", () => {
+    importDimension(true, false);
     expect(UnitSetup.settings.baseUnit).toBe("in");
 });
 
+test("inserting into a drawing scales the content and leaves the drawing's units alone", () => {
+    const before = UnitSetup.settings;
+    const { dimension } = importDimension(false);
+    expect(dimension.endPoint.x).toBeCloseTo(800 / 25.4);
+    expect(UnitSetup.settings).toEqual(before);
+    // Its dimension text shrinks with it: 2 mm, in inches.
+    expect(DimensionSetup.style("Site")?.overallScale).toBeCloseTo(1 / 25.4);
+});
+
 /** A file by its unit tag, its $LUNITS, and how its current dimension style writes lengths. */
-function file(insUnits: number, lUnits = 0, styleFormat = 0) {
+function file(insUnits: number, lUnits = 0, styleFormat = 0, scale = 1) {
     const drawing = emptyDrawing();
     drawing.insUnits = insUnits;
     drawing.lUnits = lUnits;
@@ -131,7 +135,7 @@ function file(insUnits: number, lUnits = 0, styleFormat = 0) {
     drawing.dimStyles = [
         {
             name: "Site",
-            scale: 1,
+            scale,
             arrowSize: 2,
             extensionOffset: 1,
             extensionBeyond: 1,
@@ -150,24 +154,28 @@ function file(insUnits: number, lUnits = 0, styleFormat = 0) {
     return drawing;
 }
 
-test("the user is only asked when the file's unit cannot be trusted", () => {
+test("a file's unit is worked out from the file, without asking", () => {
     const { decimal, engineering, architectural } = DXF_LENGTH_FORMATS;
-    expect(unitIsUnclear(file(DXF_UNITS.mm, engineering))).toBe(false);
-    expect(unitIsUnclear(file(DXF_UNITS.in, architectural, architectural))).toBe(false);
-    expect(unitIsUnclear(file(DXF_UNITS.in))).toBe(false);
+    expect(drawnUnit(file(DXF_UNITS.mm, engineering))).toBe("mm");
+    expect(drawnUnit(file(DXF_UNITS.in, architectural, architectural))).toBe("in");
+    expect(drawnUnit(file(DXF_UNITS.in, decimal))).toBe("in");
 
-    expect(unitIsUnclear(file(DXF_UNITS.unitless, engineering))).toBe(true);
-    expect(unitIsUnclear(file(DXF_UNITS.in, decimal))).toBe(true);
+    // Tagged as inches by AutoCAD's template, with 2 mm text drawn at 1:100.
+    expect(drawnUnit(file(DXF_UNITS.in, decimal, decimal, 100))).toBe("mm");
     // The dimension style is what the drafter reads, so it outranks $LUNITS.
-    expect(unitIsUnclear(file(DXF_UNITS.in, engineering, decimal))).toBe(true);
-    expect(unitIsUnclear(file(DXF_UNITS.in, decimal, architectural))).toBe(false);
+    expect(drawnUnit(file(DXF_UNITS.in, decimal, architectural, 100))).toBe("in");
+
+    expect(drawnUnit(file(DXF_UNITS.unitless, decimal))).toBe("mm");
+    expect(drawnUnit(file(DXF_UNITS.unitless, engineering))).toBeUndefined();
+    const miles = 3;
+    expect(drawnUnit(file(miles, decimal))).toBeUndefined();
 });
 
-test("a 3400 mm wall answered as millimetres reads 3400, whatever the app was set to", () => {
+test("a 3400 mm wall reads 3400, whatever the app was set to", () => {
     UnitSetup.configure({ type: "engineering", baseUnit: "in", precision: 8 });
     expect(DimensionSetup.formatLength(3400, 8)).toBe("283.33333333'");
 
-    importUnits(DXF_UNITS.unitless, DXF_LENGTH_FORMATS.engineering, "mm");
+    applyFileUnits("mm", DXF_LENGTH_FORMATS.engineering);
 
     expect(UnitSetup.settings).toMatchObject({ type: "decimal", baseUnit: "mm" });
     expect(DimensionSetup.formatLength(3400, 0)).toBe("3400");

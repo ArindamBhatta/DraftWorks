@@ -3,7 +3,7 @@ import type { DrawingSettings, History, IDisposable, IPropertyChanged } from "./
 import type { ModelManager } from "./modelManager";
 import type { IPicker, ISelection } from "./selection";
 import type { Serialized } from "./serialize";
-import type { IVisual } from "./visual";
+import type { DrawingView, IVisual } from "./visual";
 
 export const DOCUMENT_FILE_EXTENSION = ".cd";
 // The DOCUMENT_FILE_EXTENSION constant defines the file extension used for saving and loading documents in the Chili3d application. This extension is used to identify files that contain serialized document data, allowing users to easily recognize and manage their project files.
@@ -20,6 +20,8 @@ export interface IDocument extends IPropertyChanged, IDisposable {
     name: string;
     /** The drawing's own units and dimension styles - see DrawingSetup. */
     setup: DrawingSettings;
+    /** Where the drawing was left, to open it at. Undefined for one never seen: it is fitted. */
+    lastView?: DrawingView;
     userData?: Record<string, unknown>;
     save(): Promise<void>;
     /** Offers to save first, unless `discard` says the content is being thrown away. */

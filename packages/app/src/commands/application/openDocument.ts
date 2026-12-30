@@ -1,32 +1,21 @@
 import {
     command,
-    I18n,
+    DOCUMENT_FILE_EXTENSION,
     type IApplication,
     type ICommand,
-    PubSub,
-    readFileAsync,
-    type Serialized,
+    readFilesAsync,
 } from "@draftworks/core";
+import { openFiles } from "../../utils";
 
 @command({
     key: "doc.open",
-    icon: "icon-open",
+    icon: "icon-folder-open",
     isApplicationCommand: true,
 })
 export class OpenDocument implements ICommand {
     async execute(app: IApplication): Promise<void> {
-        PubSub.default.pub(
-            "showPermanent",
-            async () => {
-                const files = await readFileAsync(".cd", false);
-                if (files.isOk) {
-                    const json: Serialized = JSON.parse(files.value[0].data);
-                    const document = await app.loadDocument(json);
-                    document?.application.activeView?.cameraController.fitContent();
-                }
-            },
-            "toast.excuting{0}",
-            I18n.translate("command.doc.open"),
-        );
+        const formats = [...app.dataExchange.importFormats(), DOCUMENT_FILE_EXTENSION];
+        const files = await readFilesAsync(formats.join(","), true);
+        if (files.isOk) openFiles(app, files.value);
     }
 }

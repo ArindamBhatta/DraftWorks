@@ -1,4 +1,10 @@
-import { type ICameraController, Observable, type ViewMode, type XYZLike } from "@draftworks/core";
+import {
+    type DrawingView,
+    type ICameraController,
+    Observable,
+    type ViewMode,
+    type XYZLike,
+} from "@draftworks/core";
 
 import { Box3, Camera, MathUtils, type Object3D, OrthographicCamera, Sphere, Vector3 } from "three";
 
@@ -177,6 +183,23 @@ export class CameraController extends Observable implements ICameraController {
         this._standoff = Math.max(DEFAULT_STANDOFF, content.radius * 2);
         const { forward } = this.screenAxes();
         this._target.copy(focus.center);
+        this._position.copy(this._target.clone().sub(forward.multiplyScalar(this._standoff)));
+
+        this.updateOrthographicCamera(this._camera);
+        this.updateCameraNearFar();
+        this.updateCameraPosionTarget();
+    }
+
+    get shown(): DrawingView {
+        return { x: this._target.x, y: this._target.y, height: this._frustumHalfHeight * 2 };
+    }
+
+    show({ x, y, height }: DrawingView): void {
+        // The fit sets the standoff, which has to take in the whole drawing.
+        this.fitContent();
+        const { forward } = this.screenAxes();
+        this._frustumHalfHeight = this.clampFrustum(height / 2);
+        this._target.set(x, y, this._target.z);
         this._position.copy(this._target.clone().sub(forward.multiplyScalar(this._standoff)));
 
         this.updateOrthographicCamera(this._camera);

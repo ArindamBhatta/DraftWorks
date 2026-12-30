@@ -40,20 +40,32 @@ export class GeometryUtils {
         } else if (edges.length === 1) {
             return GeometryUtils.curveNormal(edges[0].curve);
         } else {
-            const curve1 = edges[0].curve;
-            const curve2 = edges[1].curve;
-            const p1 = curve1.value(curve1.firstParameter());
-            const p2 = curve1.value(curve1.lastParameter());
-            const p3 = curve2.value(curve2.firstParameter());
-            const p4 = curve2.value(curve2.lastParameter());
-            const v1 = p2.sub(p1);
-            const v2 = p4.sub(p3);
-            const normal = v1.cross(v2).normalize()!;
+            const normal = GeometryUtils.edgesNormal(edges);
             if (wire.orientation() === "reversed") {
                 return normal.reverse();
             }
             return normal;
         }
+    }
+
+    /**
+     * The normal of the plane several edges lie in, from the first edge and the next one that
+     * is not in line with it. The next one often is in line: a boundary can have a corner
+     * partway along a straight side, and the two halves of a circle have the same chord.
+     */
+    private static edgesNormal(edges: IEdge[]): XYZ {
+        const chord = ({ curve }: IEdge) =>
+            curve.value(curve.lastParameter()).sub(curve.value(curve.firstParameter()));
+        const first = chord(edges[0]);
+        for (const edge of edges.slice(1)) {
+            const normal = first.cross(chord(edge)).normalize();
+            if (normal) return normal;
+        }
+        for (const { curve } of edges) {
+            const basis = CurveUtils.isTrimmed(curve) ? curve.basisCurve : curve;
+            if (CurveUtils.isConic(basis)) return basis.axis;
+        }
+        return XYZ.unitZ;
     }
 
     static isCCW(normal: XYZ, wire: IWire): boolean {

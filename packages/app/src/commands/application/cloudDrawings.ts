@@ -2,6 +2,7 @@ import {
     AutosaveService,
     type CloudDrawing,
     type CloudUser,
+    Constants,
     command,
     drawingCountText,
     getCloud,
@@ -12,11 +13,14 @@ import {
     type ICommand,
     Logger,
     PubSub,
+    type RecentDocument,
 } from "@draftworks/core";
 import { button, div, p, span } from "@draftworks/element";
+import { putAwayOthers } from "../../utils";
 import style from "./cloudDrawings.module.css";
+import { showSignIn } from "./signIn";
 
-/** Signs in when nobody is, and otherwise lists the user's cloud drawings to open one. */
+/** Signs in when nobody is, and otherwise lists the user's drawings to open one. */
 @command({
     key: "doc.cloud",
     icon: "icon-account",
@@ -27,34 +31,38 @@ export class CloudDrawings implements ICommand {
         const cloud = getCloud();
         if (!cloud) return;
 
-        if (!cloud.user) {
-            try {
-                // Signing in leaves the page, so anything still waiting to be saved goes first.
-                await AutosaveService.instance?.flushAll();
-                await cloud.signIn();
-            } catch (error) {
-                Logger.warn("could not sign in", error);
-                PubSub.default.pub("showToast", "cloud.error.signIn");
-            }
-            return;
-        }
-
-        let drawings: CloudDrawing[];
-        try {
-            drawings = await cloud.list();
-        } catch (error) {
-            Logger.warn("could not list the cloud drawings", error);
-            PubSub.default.pub("showToast", "cloud.error.list");
-            return;
-        }
-        showDrawings(app, cloud, drawings);
+        // Without a connection there is no signing in, but there are drawings on this device.
+        if (!cloud.user && navigator.onLine !== false) showSignIn(cloud);
+        else showDrawings(app, cloud, await listDrawings(app, cloud));
     }
 }
 
+/** The user's drawings, and whether they are only the ones on this device. */
+interface DrawingList {
+    drawings: CloudDrawing[];
+    isLocal: boolean;
+}
+
+/** The cloud's list, or what is saved in this browser when the cloud cannot be reached. */
+async function listDrawings(app: IApplication, cloud: ICloud): Promise<DrawingList> {
+    if (cloud.user) {
+        try {
+            return { drawings: await cloud.list(), isLocal: false };
+        } catch (error) {
+            Logger.warn("could not list the cloud drawings", error);
+        }
+    }
+    const recents: RecentDocument[] = await app.storage.page(Constants.DBName, Constants.RecentTable, 0);
+    const drawings = recents
+        .map(({ id, name, date }) => ({ id, name, updatedAt: date, sizeBytes: 0 }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    return { drawings, isLocal: true };
+}
+
 /**
- * Shows the user's cloud drawings at start-up, when that is what they are likely to want:
- * they have just signed in, or they would otherwise be looking at a blank drawing. Anyone
- * else is back in their last drawing and gets to the list from the ribbon.
+ * AutoCAD's Start tab: a new drawing, a file to open, or one of the user's own. Shown at
+ * start-up when they have just signed in, or would otherwise be looking at a blank drawing.
+ * Anyone else is back in their last drawing and gets to the list from the ribbon.
  */
 export async function offerCloudDrawings(app: IApplication): Promise<void> {
     const cloud = getCloud();
@@ -62,20 +70,12 @@ export async function offerCloudDrawings(app: IApplication): Promise<void> {
     // Never settles for someone who is not signed in: signing in reloads the page.
     if (!cloud.user) await userSignedIn();
 
-    let drawings: CloudDrawing[];
-    try {
-        drawings = await cloud.list();
-    } catch (error) {
-        Logger.warn("could not list the cloud drawings", error);
-        // Only someone who just signed in is waiting for something to happen.
-        if (cloud.justSignedIn) PubSub.default.pub("showToast", "cloud.error.list");
-        return;
-    }
+    const list = await listDrawings(app, cloud);
 
     // The network can be slow enough for the user to have started drawing.
     if (app.executingCommand) return;
     const isBlank = !app.activeView?.document.modelManager.rootNode.size();
-    if (cloud.justSignedIn || (isBlank && drawings.length > 0)) showDrawings(app, cloud, drawings);
+    if (cloud.justSignedIn || isBlank) showDrawings(app, cloud, list);
 }
 
 function userSignedIn(): Promise<void> {
@@ -89,8 +89,8 @@ function userSignedIn(): Promise<void> {
     });
 }
 
-function showDrawings(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]) {
-    PubSub.default.pub("showDialog", "cloud.list.title", listContent(app, cloud, drawings), [
+function showDrawings(app: IApplication, cloud: ICloud, list: DrawingList) {
+    PubSub.default.pub("showDialog", "cloud.list.title", listContent(app, cloud, list), [
         { content: "common.close" },
     ]);
 }
@@ -140,8 +140,8 @@ function choice(label: I18nKeys, onChosen: () => unknown): HTMLButtonElement {
 
 const closeDialog = (element: HTMLElement) => element.closest("dialog")?.remove();
 
-function listContent(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]): HTMLElement {
-    const results = div({ className: style.results }, ...listResults(app, cloud, drawings));
+function listContent(app: IApplication, cloud: ICloud, list: DrawingList): HTMLElement {
+    const results = div({ className: style.results }, ...listResults(app, cloud, list));
     // Drawings made before signing in are uploaded right after it, with this already open.
     const refresh = async () => {
         if (!results.isConnected) {
@@ -149,30 +149,43 @@ function listContent(app: IApplication, cloud: ICloud, drawings: CloudDrawing[])
             return;
         }
         try {
-            results.replaceChildren(...listResults(app, cloud, await cloud.list()));
+            const drawings = await cloud.list();
+            results.replaceChildren(...listResults(app, cloud, { drawings, isLocal: false }));
         } catch (error) {
             Logger.warn("could not refresh the cloud drawings", error);
         }
     };
     PubSub.default.sub("cloudDrawingAdded", refresh);
 
-    return div(
-        { className: style.root },
+    const { user } = cloud;
+    const account =
+        user &&
         div(
             { className: style.account },
-            span({ textContent: I18n.translate("cloud.list.account:{0}", cloud.user?.name ?? "") }),
+            span({ textContent: I18n.translate("cloud.list.account:{0}", user.name) }),
             choice("cloud.signOut", () =>
                 cloud.signOut().catch((error) => Logger.warn("could not sign out", error)),
             ),
+        );
+    return div(
+        { className: style.root },
+        ...(account ? [account] : []),
+        div(
+            { className: style.choices },
+            choice("command.doc.new", () => PubSub.default.pub("executeCommand", "doc.new")),
+            choice("cloud.list.openFile", () => PubSub.default.pub("executeCommand", "doc.open")),
         ),
         results,
     );
 }
 
 /** How many drawings there are, and a row to open each. */
-function listResults(app: IApplication, cloud: ICloud, drawings: CloudDrawing[]): HTMLElement[] {
+function listResults(app: IApplication, cloud: ICloud, { drawings, isLocal }: DrawingList): HTMLElement[] {
+    const note = isLocal
+        ? [p({ className: style.text, textContent: I18n.translate("cloud.list.onDevice") })]
+        : [];
     if (drawings.length === 0) {
-        return [p({ className: style.text, textContent: I18n.translate("cloud.list.empty") })];
+        return [...note, p({ className: style.text, textContent: I18n.translate("cloud.list.empty") })];
     }
 
     const rows = drawings.map((drawing) => {
@@ -180,6 +193,11 @@ function listResults(app: IApplication, cloud: ICloud, drawings: CloudDrawing[])
             {
                 className: style.row,
                 onclick: async () => {
+                    if (isLocal) {
+                        closeDialog(row);
+                        openLocalDrawing(app, drawing);
+                        return;
+                    }
                     if (!(await mayReplaceLocal(drawing))) return;
                     closeDialog(row);
                     openDrawing(app, cloud, drawing);
@@ -192,6 +210,7 @@ function listResults(app: IApplication, cloud: ICloud, drawings: CloudDrawing[])
     });
 
     return [
+        ...note,
         p({ className: style.count, textContent: drawingCountText(drawings.length) }),
         div({ className: style.list }, ...rows),
     ];
@@ -200,6 +219,26 @@ function listResults(app: IApplication, cloud: ICloud, drawings: CloudDrawing[])
 async function mayReplaceLocal({ id, name }: CloudDrawing): Promise<boolean> {
     if (!(await AutosaveService.instance?.hasUnsentChanges(id))) return true;
     return window.confirm(I18n.translate("cloud.confirmReplace:{0}", name));
+}
+
+/** Opens a drawing from this browser's own copy. */
+function openLocalDrawing(app: IApplication, { id, name }: CloudDrawing) {
+    if (app.activeView?.document.id === id) return;
+    PubSub.default.pub(
+        "showPermanent",
+        async () => {
+            try {
+                const document = await app.openDocument(id);
+                if (!document) throw new Error("not on this device");
+                await putAwayOthers(app, document);
+            } catch (error) {
+                Logger.warn(`could not open ${id}`, error);
+                PubSub.default.pub("showToast", "error.default:{0}", String(error));
+            }
+        },
+        "toast.excuting{0}",
+        I18n.translate("command.doc.open"),
+    );
 }
 
 /** Opens the cloud's copy of a drawing in place of whatever this browser has of it. */
@@ -217,8 +256,8 @@ function openDrawing(app: IApplication, cloud: ICloud, { id, name }: { id: strin
                 await AutosaveService.instance?.adopt(id, name, drawing.data);
                 await drawing.accept();
                 await [...app.documents].find((document) => document.id === id)?.close(true);
-                await app.loadDocument(drawing.data);
-                app.activeView?.cameraController.fitContent();
+                const document = await app.loadDocument(drawing.data);
+                if (document) await putAwayOthers(app, document);
             } catch (error) {
                 Logger.warn(`could not open ${id} from the cloud`, error);
                 PubSub.default.pub("showToast", "cloud.error.open:{0}", name);

@@ -16,7 +16,6 @@
 
 import {
     type Annotation,
-    type BaseUnit,
     DimensionAnnotation,
     type DimensionType,
     FolderNode,
@@ -25,6 +24,7 @@ import {
     type INode,
     type IWire,
     type Layer,
+    Logger,
     Material,
     TextAnnotation,
     UnitSetup,
@@ -58,7 +58,7 @@ import {
     dxfVec,
     ocsToWorld,
 } from "./dxfModel";
-import { type ImportedUnits, importUnits, writtenFormat } from "./dxfUnits";
+import { applyFileUnits, drawnUnit, insertionScale, writtenFormat } from "./dxfUnits";
 
 const DEG = Math.PI / 180;
 
@@ -74,8 +74,6 @@ export interface DxfImportResult {
     unsupported: string[];
     /** How many entities produced a node, for the caller to report. */
     imported: number;
-    /** The units the file switched the app to, or undefined if they did not change. */
-    newUnits: ImportedUnits | undefined;
 }
 
 /**
@@ -92,6 +90,10 @@ class Placement {
 
     static identity(): Placement {
         return new Placement();
+    }
+
+    static scaling(s: number): Placement {
+        return new Placement([s, 0, 0, 0, s, 0, 0, 0, s]);
     }
 
     static fromInsert(position: DxfVec, scale: DxfVec, rotationDegrees: number): Placement {
@@ -189,9 +191,10 @@ export interface DxfToNodesOptions {
      * time can keep the page responsive and show progress - see DefaultDataExchange.
      */
     deferChildren?: boolean;
-    /** What the user said the file was drawn in, when it was unclear - see unitIsUnclear. */
-    unit?: BaseUnit;
-    /** The file is going into an empty drawing, so its dimension setup becomes the drawing's. */
+    /**
+     * The file is becoming the drawing, so its units and dimension setup become the drawing's.
+     * Otherwise it is inserted into one, which keeps its own, and is scaled to fit its units.
+     */
     opening?: boolean;
 }
 
@@ -222,8 +225,17 @@ export function dxfToNodes(
 
     const nodes: INode[] = [];
     const paint = hatchPainter(document);
-    flatten(drawing.entities, blocks, Placement.identity(), 0, (entity, placement) => {
-        const built = buildNode(document, entity, placement, unsupported);
+    const unit = drawnUnit(drawing);
+    const scale = options.opening ? 1 : insertionScale(unit);
+    flatten(drawing.entities, blocks, Placement.scaling(scale), 0, (entity, placement) => {
+        let built: INode[] = [];
+        try {
+            built = buildNode(document, entity, placement, unsupported);
+        } catch (error) {
+            // One entity the kernel chokes on must not cost the user the rest of the drawing.
+            Logger.warn(`could not import a ${entity.type}`, error);
+            unsupported.add(entity.type.toUpperCase());
+        }
         for (const node of built) {
             applyProperties(node, entity, layers, document);
             if (entity.type === "hatch" && node instanceof FaceNode) paint(node, entity);
@@ -234,17 +246,17 @@ export function dxfToNodes(
     // Adding to the folder is what draws the nodes, and a dimension writes its label then,
     // so the units and styles have to be right first. Styles come after units because
     // their precision is read in the file's unit type.
-    let newUnits: ImportedUnits | undefined;
     if (nodes.length > 0) {
-        newUnits = withoutSavingDefaults(() => {
-            const changed = importUnits(drawing.insUnits, writtenFormat(drawing), options.unit);
-            if (options.opening && drawing.lengthPrecision !== undefined) {
-                const { type } = UnitSetup.settings;
-                const precision = UnitSetup.convertPrecision(drawing.lengthPrecision, "decimal", type);
-                UnitSetup.configure({ precision });
+        withoutSavingDefaults(() => {
+            if (options.opening) {
+                applyFileUnits(unit, writtenFormat(drawing));
+                if (drawing.lengthPrecision !== undefined) {
+                    const { type } = UnitSetup.settings;
+                    const precision = UnitSetup.convertPrecision(drawing.lengthPrecision, "decimal", type);
+                    UnitSetup.configure({ precision });
+                }
             }
-            importDimensionStyles(drawing.dimStyles, options.opening, drawing.currentDimStyle);
-            return changed;
+            importDimensionStyles(drawing.dimStyles, options.opening, drawing.currentDimStyle, scale);
         });
         if (!options.deferChildren) addChildren(folder, nodes);
     }
@@ -253,7 +265,6 @@ export function dxfToNodes(
         children: nodes,
         unsupported: [...unsupported].sort(),
         imported: nodes.length,
-        newUnits,
     };
 }
 

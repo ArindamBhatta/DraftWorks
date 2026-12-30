@@ -26,14 +26,19 @@ function start(options: {
     objects?: number;
     drawings: CloudDrawing[];
     busy?: boolean;
+    unreachable?: boolean;
 }) {
     const cloud = {
         user: ann as ICloud["user"],
         justSignedIn: options.justSignedIn ?? false,
-        list: async () => options.drawings,
+        list: async () => {
+            if (options.unreachable) throw new Error("network");
+            return options.drawings;
+        },
     };
     setCloud(cloud as unknown as ICloud);
     const app = {
+        storage: { page: async () => [{ id: "9", name: "Plan on device", date: 1 }] },
         executingCommand: options.busy ? {} : undefined,
         activeView: { document: { modelManager: { rootNode: { size: () => options.objects ?? 0 } } } },
     } as unknown as IApplication;
@@ -51,9 +56,14 @@ test("signing in shows the drawings, even over a reopened one", async () => {
     expect(rowsIn(dialogs[0])).toHaveLength(1);
 });
 
+test("without a connection, the drawings on this device are listed", async () => {
+    await offerCloudDrawings(start({ unreachable: true, drawings: [] }).app);
+    expect(rowsIn(dialogs[0])).toHaveLength(1);
+    expect(rowsIn(dialogs[0])[0]).toContain("Plan on device");
+});
+
 test("a signed-in user is offered their drawings only instead of a blank one", async () => {
     await offerCloudDrawings(start({ objects: 5, drawings: [drawing("1")] }).app);
-    await offerCloudDrawings(start({ drawings: [] }).app);
     expect(dialogs).toHaveLength(0);
     await offerCloudDrawings(start({ drawings: [drawing("1"), drawing("2")] }).app);
     expect(dialogs).toHaveLength(1);

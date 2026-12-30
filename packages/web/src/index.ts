@@ -1,4 +1,4 @@
-import { offerCloudDrawings, promptDrawingSetupIfFirstRun } from "@draftworks/app";
+import { offerCloudDrawings, requireSignIn } from "@draftworks/app";
 import { AppBuilder } from "@draftworks/builder";
 import { type IApplication, Logger } from "@draftworks/core";
 import { civilSiteChannel, fetchDrawing, openForHost, openForMeasuring } from "./civilSite";
@@ -73,12 +73,11 @@ async function handleApplicationBuilt(app: IApplication) {
         return;
     }
 
-    // AppBuilder has already opened a blank drawing, so the editor is behind these
-    // dialogs rather than a spinner. Deliberately not awaited by build(): the loading
-    // overlay has to come down first, or it would sit on top of the dialogs.
-    // The phone viewer only reads drawings; there is nothing for it to set up.
+    // AutoCAD's order: sign in, then the start list. AppBuilder has already opened a drawing,
+    // so the editor is behind these dialogs rather than a spinner. The phone viewer only
+    // reads drawings; there is nothing for it to keep.
     if (viewer) return;
-    await promptDrawingSetupIfFirstRun();
+    await requireSignIn();
     // Not awaited: it waits for the cloud, and forever if nobody is signed in.
     offerCloudDrawings(app).catch((error) => Logger.warn("could not offer the cloud drawings", error));
 }

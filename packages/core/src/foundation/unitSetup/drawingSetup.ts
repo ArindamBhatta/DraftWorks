@@ -112,7 +112,7 @@ export class DimensionSetup {
      */
     private static _override: StyleOverride;
 
-    /** See UnitSetup.isRestored - lets start-up skip re-asking a returning user. */
+    /** See UnitSetup.isRestored. */
     static #restored = false;
     static get isRestored(): boolean {
         return DimensionSetup.#restored;

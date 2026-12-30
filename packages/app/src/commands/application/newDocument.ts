@@ -1,19 +1,21 @@
 import { command, type IApplication, type ICommand } from "@draftworks/core";
-import { promptDrawingSetup } from "../drawingSetupFlow";
+import { putAwayOthers } from "../../utils";
 
-let count = 1;
+/** The app itself opens Drawing1. */
+let count = 2;
 
+/**
+ * Starts a blank drawing, in the units and dimension style the user last chose. Like AutoCAD,
+ * it asks nothing: UNITS and DIMSTYLE are there for a drawing that needs something else.
+ */
 @command({
     key: "doc.new",
-    icon: "icon-new",
+    icon: "icon-file-plus",
     isApplicationCommand: true,
 })
 export class NewDocument implements ICommand {
     async execute(app: IApplication): Promise<void> {
-        // AutoCAD-style: ask for the drawing's units and dimension style. The drawing is
-        // created first because the answers go to the active one, and asking before would
-        // change the drawing the user is leaving.
-        await app.newDocument(`Drawing${count++}`);
-        await promptDrawingSetup();
+        const document = await app.newDocument(`Drawing${count++}`);
+        await putAwayOthers(app, document);
     }
 }
