@@ -282,6 +282,9 @@ export class ThreeView extends Observable implements IView {
 
         this._cssRenderer.domElement.remove();
         this._cssRenderer.domElement.style.position = "absolute";
+        // Each label gets its own z-index (1 up to the label count), so a drawing with over
+        // 1000 texts would paint them over the panels. This keeps them in their own layer.
+        this._cssRenderer.domElement.style.isolation = "isolate";
         this._cssRenderer.domElement.style.top = "0px";
         this._cssRenderer.domElement.style.userSelect = "none";
         this._cssRenderer.domElement.style.webkitUserSelect = "none";
