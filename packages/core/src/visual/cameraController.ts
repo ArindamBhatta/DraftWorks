@@ -25,9 +25,13 @@ export interface ICameraController extends IPropertyChanged, IDisposable {
      * a speck: a file often holds a title sheet kilometres from its plans.
      */
     fitContent(part?: "all" | "main"): void;
+    /** The phone's Centre button: the main part of the drawing, filling the screen. */
+    centre(): void;
     show(view: DrawingView): void;
     lookAt(eye: XYZLike, target: XYZLike, up: XYZLike): void;
     pan(dx: number, dy: number): void;
     zoom(x: number, y: number, delta: number): void;
+    /** Zooms by any amount, 2 being twice as big, leaving the point under `x`, `y` where it is. */
+    magnify(x: number, y: number, times: number): void;
     updateCameraPosionTarget(): void;
 }

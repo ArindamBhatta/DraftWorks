@@ -19,12 +19,12 @@ document.body.appendChild(loading);
 async function handleApplicationBuilt(app: IApplication) {
     document.body.removeChild(loading);
 
-    const { plugins, fileUrl, host, mode } = parseStartupParams(window.location.search);
+    const { plugins, fileUrl, host, mode, askScale } = parseStartupParams(window.location.search);
     const channel = civilSiteChannel(host);
     // mode=view / mode=pick / mode=bbs: the phone viewer. With a host but no mode, the full
-    // editor - and no send button: only pick and bbs mode send anything back. Its Open chip
-    // can pick another drawing from the phone; CivilSite hears about it as it does
-    // about the one it gave.
+    // editor - and no send button: only pick and bbs mode send anything back. In mode=view
+    // the Open chip can pick another drawing from the phone; CivilSite hears about it as it
+    // does about the one it gave.
     const send = (message: object) => channel?.postMessage(JSON.stringify(message));
     if (mode === "check") {
         if (!channel) return;
@@ -47,7 +47,10 @@ async function handleApplicationBuilt(app: IApplication) {
                   send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }),
           )
         : undefined;
-    const viewer = mode ? new Viewer(app, mode, channel, () => hostStart?.pickFile()) : undefined;
+    // No Open chip where an area is picked: it belongs to the drawing CivilSite opened, and
+    // an area from another file would be saved under the wrong drawing.
+    const open = mode === "view" ? () => hostStart?.pickFile() : undefined;
+    const viewer = mode ? new Viewer(app, mode, channel, open, { civilSite: true, askScale }) : undefined;
     for (const plugin of plugins) {
         Logger.info(`loading plugin from: ${plugin}`);
         await app.pluginManager.loadFromUrl(plugin);

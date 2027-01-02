@@ -66,7 +66,7 @@ html.dw-viewer chili3d-main-window {
 .dw-btn.dw-primary { background: #1565c0; border-color: #1565c0; }
 .dw-btn.dw-danger { color: #ff8a80; }
 
-/* Measure · View · Area · Open, where a thumb reaches. */
+/* Measure · View · Area, and Open if there is one, where a thumb reaches. */
 .dw-chips {
     left: 0;
     right: 0;
@@ -76,6 +76,24 @@ html.dw-viewer chili3d-main-window {
     padding-bottom: env(safe-area-inset-bottom);
 }
 .dw-chips .dw-chip { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 15px; }
+
+/* Brings the drawing back to the middle. At the top, clear of the bars and the thumb. */
+.dw-btn.dw-centre {
+    position: fixed;
+    z-index: 1000;
+    top: calc(8px + env(safe-area-inset-top));
+    right: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.dw-centre-icon {
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    background: linear-gradient(currentColor, currentColor) center / 4px 4px no-repeat;
+}
 
 .dw-bottom {
     left: 0;

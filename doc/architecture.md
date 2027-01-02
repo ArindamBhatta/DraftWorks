@@ -158,7 +158,14 @@ converters: string/number/color/url/xyz), `collection.ts`, `htmlProps.ts`.
     subtracted by Corners, by Object (tap inside a closed shape: the smallest one
     around the tap, from `objects.ts`) or by Hatch (concrete already cast). In pick
     mode the total, with beams, is sent back through the `CivilSite` channel.
-  - **Open**: another drawing.
+  - **Open**: another drawing. Not in pick or bbs mode: an area has to come from the drawing
+    CivilSite opened.
+
+  With `&scale=ask` the engineer gives the drawing's scale before picking; without it (an
+  older CivilSite) each part is checked against written dimensions. CivilSite also gets a
+  Centre button and a faster touch screen: two fingers move and zoom together
+  (`ThreeViewHandler.smoothTouch`), and while the view moves all words move as one layer
+  (`ThreeView.touchMode`, `labelLayer.ts`). The normal website and editor have neither.
 
   `&mode=bbs` is pick mode for the bar bending schedule: it also sends every line of
   text with its position (`words.ts`) just before it says the drawing is open.

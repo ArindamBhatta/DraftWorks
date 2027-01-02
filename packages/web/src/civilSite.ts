@@ -13,12 +13,12 @@ import {
 
 /**
  * CivilSite (the site engineers' Android app) opens DraftWorks in a WebView with
- * `?host=civilsite&mode=view|pick|bbs|check&url=<drawing>` (see startupParams.ts). The app adds a
+ * `?host=civilsite&mode=view|pick|bbs|check&scale=ask&url=<drawing>` (see startupParams.ts). The app adds a
  * JavaScript channel named `CivilSite`; DraftWorks answers through it. Messages (JSON
  * strings):
  *
  * - `{ "type": "opened" }` - the drawing is on screen. Sent again when the engineer
- *   opens another drawing from the phone with the Open chip.
+ *   opens another drawing from the phone with the Open chip (`mode=view` only).
  * - `{ "type": "failed", "reason": string }` - it could not be opened; the app shows an error.
  * - `{ "type": "pick", "areaMm2", "lengthMm", "count", "parts", "texts" }` - sent from pick mode
  *   by "Use this area": the net area (areas minus openings), the summed beam length, how
@@ -34,6 +34,9 @@ import {
  *     multiplied by it. `factor` is only there in this state.
  *   - `notToScale`: the two directions disagree, so the size is wrong. Sent as drawn.
  *   - `notChecked`: there was no dimension to check against. Sent as drawn.
+ *   With `scale=ask` no dimension is checked: the engineer says the drawing's scale before
+ *   picking. It is then always `ok` with no `checks`, and `"source"` says why: `typed` - the
+ *   engineer gave it, 1 : 50 is factor 50 - or `none` - it has none, factor 1.
  *   `drawnAreaMm2` (areas and openings) or `drawnLengthMm` (beams) is the size before
  *   correction. The top-level `areaMm2` and `lengthMm` sum the parts as sent, so they are
  *   only real sizes when every part is `ok`. Points are multiplied from the drawing's

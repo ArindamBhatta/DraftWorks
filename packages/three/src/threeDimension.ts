@@ -10,7 +10,15 @@ import {
     resolveDimensionColor,
     resolveDimensionLineType,
 } from "@draftworks/core";
-import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicMaterial, Object3D } from "three";
+import {
+    BufferAttribute,
+    BufferGeometry,
+    DoubleSide,
+    Mesh,
+    MeshBasicMaterial,
+    Object3D,
+    Vector3,
+} from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
@@ -25,6 +33,11 @@ import type { ThreeVisualContext } from "./threeVisualContext";
 /** What a dimension is drawn in when its style says ByBlock or ByLayer. */
 const NORMAL_COLOR = "#ffff00";
 const HIGHLIGHT_COLOR = "#00ffff";
+
+/** An arrow shorter than this on screen, in CSS pixels, cannot be told from the line it is on. */
+const MIN_ARROW_PX = 2;
+
+const _anchor = new Vector3();
 
 /**
  * A LineSegmentsGeometry gains its `instanceStart`/`instanceEnd` attributes only when
@@ -273,6 +286,25 @@ export class ThreeDimension extends Object3D implements IVisualObject, IHighligh
         this._labelScale = scale;
         this._labelElement.style.fontSize = `${fontPx}px`;
         this.applyLabelTransform();
+    }
+
+    /**
+     * Leaves the arrows out while they are specks. By size only: the text of a long
+     * dimension can be far off screen with one of its arrows in the middle of it.
+     */
+    showArrows(pixelsPerUnit: number) {
+        const { arrowSize, overallScale } = DimensionSetup.styleFor(this.annotation.styleName);
+        this._arrows.visible = arrowSize * overallScale * pixelsPerUnit >= MIN_ARROW_PX;
+    }
+
+    /** As ThreeText.showLabel, for the measurement's text. */
+    showLabel(shows: (height: number, length: number, anchor: Vector3) => boolean): boolean {
+        const style = DimensionSetup.styleFor(this.annotation.styleName);
+        const height = style.textHeight * style.overallScale;
+        const length = height * (this._labelInner.textContent?.length ?? 0);
+        _anchor.setFromMatrixPosition(this._label.matrixWorld);
+        this._label.visible = shows(height, length, _anchor);
+        return this._label.visible;
     }
 
     /**

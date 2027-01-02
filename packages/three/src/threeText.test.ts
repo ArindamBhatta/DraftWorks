@@ -1,5 +1,6 @@
 import { type IDocument, TextAnnotation, XYZ } from "@draftworks/core";
 import { describe, expect, test } from "@rstest/core";
+import { type Material, Raycaster, Vector3 } from "three";
 import { ThreeText } from "./threeText";
 import type { ThreeVisualContext } from "./threeVisualContext";
 
@@ -69,6 +70,20 @@ describe("ThreeText.updateScale", () => {
         expect(text.updateScale(10)).toBe(true);
         expect(text.updateScale(10)).toBe(false);
         expect(text.updateScale(0)).toBe(false);
+        text.dispose();
+    });
+
+    /** A see-through quad was still drawn, twice per text per frame. */
+    test("the pick quad is never drawn but still found by a tap", () => {
+        const { text } = createText();
+        text.updateScale(20);
+        text.fitHitPlane();
+        text.updateMatrixWorld(true);
+        const plane = text.wholeVisual()[0];
+        expect((plane.material as Material).visible).toBe(false);
+        const ray = new Raycaster(new Vector3(1, 0.5, 10), new Vector3(0, 0, -1));
+        ray.layers.enableAll();
+        expect(ray.intersectObject(plane)).toHaveLength(1);
         text.dispose();
     });
 });

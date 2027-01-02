@@ -7,8 +7,11 @@ import {
     formatArea,
     formatDistance,
     formatFactor,
+    formatScale,
+    NO_SCALE,
     nextNumber,
     type Part,
+    parseScale,
     parseWrittenMm,
     pathLength,
     pickMessage,
@@ -19,10 +22,11 @@ import {
     type ScaleCheck,
     scaleFrom,
     textsInPick,
+    typedScale,
 } from "./measure";
 import { firstChain, insideSegments, isSlanted, nearSegments, smallestAround } from "./objects";
 import { pickedDistanceMm, tracedAreaMm2 } from "./units";
-import { Viewer } from "./viewer";
+import { Viewer, type ViewerOptions } from "./viewer";
 
 const xyz = (x: number, y: number) => new XYZ({ x, y, z: 0 });
 
@@ -519,10 +523,11 @@ test("a dimension slanted to what it measures is not offered for the check", () 
 });
 
 /** Pick mode with parts already in the list, and `trace` answering with these lines in turn. */
-function pickWith(parts: Part[], lines: ([XYZ, XYZ] | "none")[]) {
+function pickWith(parts: Part[], lines: ([XYZ, XYZ] | "none")[], options: ViewerOptions = {}) {
     UnitSetup.configure({ baseUnit: "mm" });
     const sent: ReturnType<typeof pickMessage>[] = [];
-    const viewer = new Viewer(app, "pick", { postMessage: (m) => sent.push(JSON.parse(m)) });
+    const channel = { postMessage: (m: string) => sent.push(JSON.parse(m)) };
+    const viewer = new Viewer(app, "pick", channel, undefined, options);
     const visual = {
         context: { displayMesh: () => 1, removeMesh() {} },
         update() {},
@@ -530,7 +535,13 @@ function pickWith(parts: Part[], lines: ([XYZ, XYZ] | "none")[]) {
         defaultEventHandler: {},
     };
     const rootNode = { firstChild: undefined };
-    const view = { document: { visual, modelManager: { rootNode, layers: [] } } };
+    const moves: string[] = [];
+    const cameraController = { centre: () => moves.push("centre"), fitContent: () => moves.push("fit") };
+    const view = {
+        document: { visual, modelManager: { rootNode, layers: [] } },
+        cameraController,
+        update() {},
+    };
     Object.defineProperty(viewer, "view", { value: view });
     viewer.trace = async (request) => {
         const line = lines.shift();
@@ -568,7 +579,7 @@ function pickWith(parts: Part[], lines: ([XYZ, XYZ] | "none")[]) {
         area.entries.push({ part, outline, overlay: { clear() {} } });
         area.render();
     };
-    return { sent, tap, write, states, add };
+    return { viewer, visual, moves, sent, tap, write, states, add };
 }
 
 const across: [XYZ, XYZ] = [xyz(0, 0), xyz(200, 0)];
@@ -734,4 +745,137 @@ test("Check again at the copy question checks that part itself", async () => {
     await write("150");
     await tap("civilsite.scale.yes");
     expect(sent[0].parts[1].scale).toMatchObject({ state: "ok", factor: 1 });
+});
+
+// ------------------------------------------------------------------ scale=ask
+
+test("scale=ask is read only with host=civilsite", () => {
+    expect(parseStartupParams("?host=civilsite&mode=bbs&scale=ask&url=a.dwg").askScale).toBe(true);
+    expect(parseStartupParams("?host=civilsite&mode=bbs&url=a.dwg").askScale).toBe(false);
+    expect(parseStartupParams("?scale=ask&url=a.dwg").askScale).toBe(false);
+});
+
+test("a scale is read as a number or a ratio, and nothing else", () => {
+    expect(["50", " 1:50 ", "1 : 50", "1:12.5", "2:1", "1"].map(parseScale)).toEqual([
+        50, 50, 50, 12.5, 0.5, 1,
+    ]);
+    for (const bad of ["", "0", "1:0", "0:50", "-50", "1/50", "abc", "1:", "NTS", "1:1,000"]) {
+        expect(parseScale(bad)).toBeUndefined();
+    }
+    expect([50, 12.5, 1, 0.5].map(formatScale)).toEqual(["1 : 50", "1 : 12.5", "1 : 1", "2 : 1"]);
+});
+
+const ask: ViewerOptions = { civilSite: true, askScale: true };
+const question = () => document.querySelector(".dw-bottom")?.textContent ?? "";
+const typeScale = (value: string) => {
+    document.querySelector<HTMLInputElement>(".dw-input")!.value = value;
+};
+
+test("no scale: asked once, then the area goes as drawn with nothing more asked", async () => {
+    const { viewer, sent, tap, add } = pickWith([], [], ask);
+    viewer.area.start();
+    expect(question()).toContain(I18n.translate("civilsite.scale.has"));
+    await tap("civilsite.scale.no");
+    expect(question()).toBe("");
+    add({ ...drawn("area", 6000, 4500, []), name: "Area 1", scale: NO_SCALE });
+    await tap("civilsite.pick.use");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].areaMm2).toBe(27e6);
+    expect(sent[0].parts[0].scale).toEqual({ state: "ok", factor: 1, checks: [], source: "none" });
+});
+
+test("1 : 50: the real size is shown and confirmed before it is sent", async () => {
+    const { viewer, sent, tap } = pickWith([unchecked("Area 1")], [], ask);
+    viewer.area.start();
+    await tap("civilsite.scale.yes");
+    typeScale("abc");
+    await tap("civilsite.scale.ok");
+    expect(document.querySelector(".dw-input")).not.toBeNull(); // still asking
+    typeScale("1:50");
+    await tap("civilsite.scale.ok");
+    expect(viewer.area.factor).toBe(50);
+
+    // 200 x 150 drawn.
+    await tap("civilsite.pick.use");
+    expect(sent).toHaveLength(0);
+    expect(question()).toContain("10.00 m × 7.50 m, 75.00 m²");
+    await tap("civilsite.scale.yes");
+    expect(sent[0].areaMm2).toBe(75e6);
+    expect(sent[0].parts[0]).toMatchObject({
+        drawnAreaMm2: 30000,
+        scale: { state: "ok", factor: 50, checks: [], source: "typed" },
+    });
+});
+
+test("not the real size: the scale is typed again and shown again", async () => {
+    const { viewer, sent, tap } = pickWith([unchecked("Area 1")], [], ask);
+    viewer.area.start();
+    await tap("civilsite.scale.yes");
+    typeScale("50");
+    await tap("civilsite.scale.ok");
+    await tap("civilsite.pick.use");
+    await tap("civilsite.scale.noChange");
+    typeScale("30");
+    await tap("civilsite.scale.ok");
+    expect(question()).toContain("6.00 m × 4.50 m, 27.00 m²");
+    await tap("civilsite.cancel");
+    expect(sent).toHaveLength(0);
+
+    // Or it has none after all: Back, No, and it goes as drawn.
+    await tap("civilsite.pick.use");
+    await tap("civilsite.scale.noChange");
+    await tap("civilsite.scale.back");
+    await tap("civilsite.scale.no");
+    expect(sent[0].areaMm2).toBe(30000);
+});
+
+test("Change scales what is already picked; Cancel keeps the scale", async () => {
+    const { viewer, tap } = pickWith([unchecked("Area 1")], [], ask);
+    viewer.area.start();
+    await tap("civilsite.scale.no");
+    const list = () => document.querySelector(".dw-list")!.textContent;
+    expect(list()).toContain(I18n.translate("civilsite.scale.noScale"));
+    await tap("civilsite.scale.change");
+    await tap("civilsite.cancel");
+    expect(viewer.area.factor).toBe(1);
+    await tap("civilsite.scale.change");
+    await tap("civilsite.scale.yes");
+    typeScale("30");
+    await tap("civilsite.scale.ok");
+    expect(list()).toContain("6.00 m × 4.50 m");
+});
+
+test("one finger moves the drawing while its scale is asked, not while a tool runs", async () => {
+    const { viewer, visual, tap } = pickWith([], [], ask);
+    const handler = visual.viewHandler as { panMode?: boolean };
+    viewer.area.start();
+    expect(handler.panMode).toBe(true);
+    await tap("civilsite.scale.no");
+    await viewer.run(async () => expect(handler.panMode).toBe(false));
+    expect(handler.panMode).toBe(true);
+});
+
+test("the biggest area is the one shown for confirming", async () => {
+    const small = { ...drawn("area", 20, 15, []), name: "Area 1", scale: typedScale(50) };
+    const big = { ...unchecked("Area 2"), scale: typedScale(50) };
+    const { viewer, tap } = pickWith([small, big], [], ask);
+    viewer.area.start();
+    await tap("civilsite.scale.yes");
+    typeScale("50");
+    await tap("civilsite.scale.ok");
+    await tap("civilsite.pick.use");
+    expect(question()).toContain("Area 2: 10.00 m × 7.50 m");
+});
+
+test("the Centre button is CivilSite's only, and stays while a tool runs", async () => {
+    new Viewer(app, "view", undefined);
+    expect(document.querySelector(".dw-centre")).toBeNull();
+    document.body.replaceChildren();
+
+    const { viewer, moves, tap } = pickWith([], [], ask);
+    await viewer.run(async () => {
+        expect(document.querySelector<HTMLElement>(".dw-chips")!.style.display).toBe("none");
+        await tap("civilsite.centre");
+    });
+    expect(moves).toEqual(["centre"]);
 });

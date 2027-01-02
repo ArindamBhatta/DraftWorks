@@ -12,11 +12,15 @@ const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 30;
 /** A touch that moves less than this before it lifts is a tap, not a drag. */
 const TAP_MOVE_PX = 10;
+/** Two fingers closer than this are as good as one: their distance is mostly noise. */
+const MIN_PINCH_PX = 10;
 
 interface TouchPoint {
     x: number;
     y: number;
     time: number;
+    /** It was part of a pinch, so lifting it is no tap. */
+    pinched?: boolean;
 }
 
 /**
@@ -40,6 +44,11 @@ export class ThreeViewHandler implements IEventHandler {
      * finger belongs to selection and only two fingers move the view.
      */
     panMode = false;
+    /**
+     * CivilSite's touch: two fingers move and zoom together, exactly as far as the fingers
+     * do, and a double tap centres the drawing instead of fitting everything in the file.
+     */
+    smoothTouch = false;
     /** Touches currently down, so a one-finger pan stops the moment a second lands. */
     private readonly _touches = new Map<number, TouchPoint>();
     /** Where the single panning finger was last seen; unset while two are down. */
@@ -94,6 +103,11 @@ export class ThreeViewHandler implements IEventHandler {
             return;
         }
 
+        if (this.smoothTouch) {
+            this.followFingers(view, event);
+            return;
+        }
+
         if (!this.currentPointerEventMap.has(event.pointerId)) {
             this.currentPointerEventMap.set(event.pointerId, event);
             return;
@@ -117,6 +131,30 @@ export class ThreeViewHandler implements IEventHandler {
         this.lastPointerEventMap.clear();
         this.lastPointerEventMap = this.currentPointerEventMap;
         this.currentPointerEventMap = new Map();
+    }
+
+    /**
+     * One of two fingers moved. The point between them stays under them, and the drawing
+     * grows by as much as they moved apart.
+     */
+    private followFingers(view: IView, event: PointerEvent) {
+        const finger = this._touches.get(event.pointerId);
+        if (!finger) return;
+        const last = { x: finger.x, y: finger.y };
+        finger.x = event.offsetX;
+        finger.y = event.offsetY;
+        if (this._touches.size !== 2) return;
+        const other = [...this._touches].find(([id]) => id !== event.pointerId)?.[1];
+        if (!other) return;
+
+        finger.pinched = other.pinched = true;
+
+        const before = this.distance(last.x, last.y, other.x, other.y);
+        const after = this.distance(finger.x, finger.y, other.x, other.y);
+        view.cameraController.pan((finger.x - last.x) / 2, (finger.y - last.y) / 2);
+        // Fingers touching each other say nothing about how far to zoom.
+        if (before < MIN_PINCH_PX || after < MIN_PINCH_PX) return;
+        view.cameraController.magnify((finger.x + other.x) / 2, (finger.y + other.y) / 2, after / before);
     }
 
     private getCenterAndDistance(pointerEvents: Map<number, PointerEvent>) {
@@ -150,7 +188,10 @@ export class ThreeViewHandler implements IEventHandler {
         this._touches.set(event.pointerId, point);
         if (!this.panMode) return;
         if (this._touches.size !== 1) {
-            // A second finger: the pinch code takes over, and no tap is in progress.
+            // A second finger: the pinch code takes over, and no tap is in progress. The
+            // first may have dragged the view since it came down.
+            const [first] = this._touches.values();
+            if (this.smoothTouch && this._panLast) Object.assign(first, this._panLast);
             this._panLast = undefined;
             this._lastTap = undefined;
             return;
@@ -163,7 +204,8 @@ export class ThreeViewHandler implements IEventHandler {
             this.distance(point.x, point.y, last.x, last.y) < DOUBLE_TAP_PX
         ) {
             this._lastTap = undefined;
-            view.cameraController.fitContent();
+            if (this.smoothTouch) view.cameraController.centre();
+            else view.cameraController.fitContent();
             view.update();
         }
     }
@@ -173,10 +215,13 @@ export class ThreeViewHandler implements IEventHandler {
         const wasSingle = this._touches.size === 1;
         this._touches.delete(event.pointerId);
         this._panLast = undefined;
+        // After a pinch the finger still down goes on dragging.
+        const [left] = this._touches.values();
+        if (this.smoothTouch && this._touches.size === 1) this._panLast = { x: left.x, y: left.y };
         if (!down || !this.panMode) return;
         const moved = this.distance(down.x, down.y, event.offsetX, event.offsetY);
         this._lastTap =
-            wasSingle && moved < TAP_MOVE_PX
+            wasSingle && !down.pinched && moved < TAP_MOVE_PX
                 ? { x: event.offsetX, y: event.offsetY, time: Date.now() }
                 : undefined;
     }

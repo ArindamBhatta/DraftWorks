@@ -148,3 +148,35 @@ describe("CameraController fit", () => {
         expect(magnification(controller)).toBeLessThan(200_000);
     });
 });
+
+describe("CameraController centre", () => {
+    const at = (x: number, y: number, width: number, height: number) => {
+        const mesh = new Mesh(new BoxGeometry(width, height, 0));
+        mesh.position.set(x, y, 0);
+        return mesh;
+    };
+
+    test("fills a tall phone screen with a wide plan, leaving out what lies apart", () => {
+        const content = new Object3D();
+        // Two halves of a plan 200 wide and 100 high, and a forgotten mark 300 to the left.
+        content.add(at(50, 0, 100, 100), at(150, 0, 100, 100), at(-300, 0, 2, 2));
+        content.updateMatrixWorld(true);
+        const controller = controllerOf(content);
+        controller.setSize(400, 800);
+        controller.pan(500, -300);
+        controller.centre();
+        const { x, y, height } = controller.shown;
+        expect(x).toBeCloseTo(100);
+        expect(y).toBeCloseTo(0);
+        // 200 across a screen twice as high as wide, and a hair of margin.
+        expect(height).toBeCloseTo(400 * 1.04);
+    });
+
+    test("magnify is exact and leaves the point under the fingers", () => {
+        const controller = controllerOf(drawing(1000));
+        const before = controller.shown;
+        controller.magnify(VIEW_WIDTH / 2, VIEW_HEIGHT / 2, 2);
+        expect(controller.shown.height).toBeCloseTo(before.height / 2);
+        expect(controller.shown.x).toBeCloseTo(before.x);
+    });
+});

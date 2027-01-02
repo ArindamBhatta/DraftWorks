@@ -65,6 +65,11 @@ export class MeasureTools {
         ];
     }
 
+    /** Real mm per drawing unit: with the scale the engineer gave, as the area has it. */
+    private get mm(): number {
+        return UnitSetup.millimetresPerUnit() * this.viewer.area.factor;
+    }
+
     private get view(): IView | undefined {
         return this.viewer.view;
     }
@@ -100,10 +105,7 @@ export class MeasureTools {
             }
             // One segment of a polyline is dimensioned; the whole polyline's length is
             // worth knowing too, so it comes along.
-            const whole =
-                edge.nodeEdges > 1
-                    ? formatLength(edge.nodeLength * UnitSetup.millimetresPerUnit())
-                    : undefined;
+            const whole = edge.nodeEdges > 1 ? formatLength(edge.nodeLength * this.mm) : undefined;
             await this.place(
                 { type: "aligned", start: edge.start, end: edge.end },
                 [edge.start, edge.end],
@@ -146,7 +148,7 @@ export class MeasureTools {
         const geometry = layout(view, measured, offset, scale);
         if (!geometry) return;
 
-        const mm = UnitSetup.millimetresPerUnit();
+        const mm = this.mm;
         const overlay = new Overlay(view.document);
         overlay.showSegments(segmentsOf(geometry), COLOR);
         let text: string;
@@ -193,7 +195,7 @@ export class MeasureTools {
             }
             const overlay = new Overlay(view.document);
             overlay.showSegments(edge.node ? outlineOf(edge.node) : [], COLOR);
-            const length = formatLength(edge.nodeLength * UnitSetup.millimetresPerUnit());
+            const length = formatLength(edge.nodeLength * this.mm);
             const text =
                 edge.nodeEdges > 1
                     ? I18n.translate("phone.dim.pline{0}{1}", length, edge.nodeEdges)
@@ -204,8 +206,7 @@ export class MeasureTools {
 
     private async path() {
         const view = this.view;
-        const lengthOf = (points: readonly XYZ[]) =>
-            pathLength(points.map((p) => [p.x, p.y])) * UnitSetup.millimetresPerUnit();
+        const lengthOf = (points: readonly XYZ[]) => pathLength(points.map((p) => [p.x, p.y])) * this.mm;
         const traced = await this.viewer.trace({
             shape: "path",
             color: COLOR,

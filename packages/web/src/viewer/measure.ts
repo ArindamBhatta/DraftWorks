@@ -90,11 +90,39 @@ export interface ScaleCheck {
 }
 
 /**
+ * Where a factor comes from when no dimension was checked: `typed` - the engineer gave the
+ * drawing's scale, 1 : 50; `none` - the engineer said it has none, so sizes stay as drawn.
+ */
+export type ScaleSource = "typed" | "none";
+
+/** The scale of a drawing that, the engineer says, has none. */
+export const NO_SCALE: Scale = { state: "ok", factor: 1, checks: [], source: "none" };
+
+/** The scale the engineer typed: at 1 : 50 every drawn length is 50 times longer on site. */
+export function typedScale(factor: number): Scale {
+    return { state: "ok", factor, checks: [], source: "typed" };
+}
+
+/** "50", "1:50" or "1 : 50" give 50; "2:1" gives 0.5. Undefined if it is no scale. */
+export function parseScale(text: string): number | undefined {
+    const match = /^(?:(\d+(?:\.\d+)?)\s*:\s*)?(\d+(?:\.\d+)?)$/.exec(text.trim());
+    if (!match) return undefined;
+    const factor = Number(match[2]) / Number(match[1] ?? 1);
+    return Number.isFinite(factor) && factor > 0 ? factor : undefined;
+}
+
+/** "1 : 50", "2 : 1" */
+export function formatScale(factor: number): string {
+    const short = (value: number) => Number(value.toPrecision(6));
+    return factor >= 1 ? `1 : ${short(factor)}` : `${short(1 / factor)} : 1`;
+}
+
+/**
  * Whether a part is drawn at real size. `ok`: its checks agree, and `factor` turns the
  * drawn size into the real one. `notToScale`: they disagree, so no factor is right.
  */
 export type Scale =
-    | { state: "ok"; factor: number; checks: ScaleCheck[] }
+    | { state: "ok"; factor: number; checks: ScaleCheck[]; source?: ScaleSource }
     | { state: "notToScale" | "notChecked"; checks: ScaleCheck[] };
 
 /** Checks this close agree, and a factor this close to 1 is 1. */
@@ -322,7 +350,12 @@ function scaleMessage(scale: Scale = { state: "notChecked", checks: [] }): Scale
         measuredMm: tidy(c.measuredMm),
     }));
     return scale.state === "ok"
-        ? { state: scale.state, factor: tidy(scale.factor), checks }
+        ? {
+              state: scale.state,
+              factor: tidy(scale.factor),
+              checks,
+              ...(scale.source ? { source: scale.source } : {}),
+          }
         : { state: scale.state, checks };
 }
 
