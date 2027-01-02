@@ -1,6 +1,7 @@
 import {
     BoundingBox,
     Config,
+    type DrawingView,
     debounce,
     doesSegmentTouchRect,
     doRectsOverlap,
@@ -71,6 +72,7 @@ import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRe
 import { CameraController } from "./cameraController";
 import { Constants } from "./constants";
 import { isDrawn } from "./edgeBatcher";
+import { LABELS_SETTLE_MS, labelShows, layerShift, sameView } from "./labelLayer";
 import { setScreenDashScale } from "./materials";
 import { ThreeRefSegmentAnnotation } from "./threeAnnotation";
 import { ThreeDimension } from "./threeDimension";
@@ -119,6 +121,12 @@ const _rectPointA = new Vector3();
 const _rectPointB = new Vector3();
 const _rectPointC = new Vector3();
 
+/**
+ * Canvas pixels per CSS pixel in touch mode. Phones have up to 3.5, which is three times the
+ * work of 2 for lines no one can tell apart.
+ */
+const MAX_TOUCH_PIXEL_RATIO = 2;
+
 const warnedGeometries = new WeakSet<object>();
 
 /**
@@ -154,6 +162,19 @@ export class ThreeView extends Observable implements IView {
     private readonly _cssRenderer: CSS2DRenderer;
     private readonly _resizeObserver: ResizeObserver;
     private readonly _grid: ThreeGrid;
+
+    /**
+     * CivilSite's phone screen, where a drawing of a few thousand words has to follow the
+     * finger. While the view moves, the words move as one layer and nothing else about them
+     * changes; once it has stood still for a moment they are laid out again, and only those
+     * that can be read. The canvas has at most MAX_TOUCH_PIXEL_RATIO pixels per CSS pixel.
+     */
+    private _touchMode = false;
+    /** The view the words are laid out for, and the one drawn last. Only in touch mode. */
+    private _labelsFor: DrawingView | undefined;
+    private _drawnView: DrawingView | undefined;
+    /** When to lay the words out again; undefined when they are as they should be. */
+    private _labelsDue: number | undefined;
 
     readonly cameraController: CameraController;
     readonly dynamicLight = new DirectionalLight(0xffffff, 2);
@@ -269,11 +290,34 @@ export class ThreeView extends Observable implements IView {
         return renderer;
     }
 
+    get touchMode(): boolean {
+        return this._touchMode;
+    }
+    set touchMode(value: boolean) {
+        if (value === this._touchMode) return;
+        this._touchMode = value;
+        const ratio = window.devicePixelRatio;
+        this._renderer.setPixelRatio(value ? Math.min(ratio, MAX_TOUCH_PIXEL_RATIO) : ratio);
+        // All words lie in one plane: there is no nearest one to put in front.
+        this._cssRenderer.sortObjects = !value;
+        const layer = this._cssRenderer.domElement.style;
+        layer.transformOrigin = "0 0";
+        layer.transform = "";
+        layer.willChange = value ? "transform" : "";
+        // Words just outside the screen are there before the next drag brings them in, so
+        // the layer shows them and the screen around it cuts them off.
+        layer.overflow = value ? "visible" : "hidden";
+        if (this._dom) this._dom.style.overflow = value ? "hidden" : "";
+        this._labelsFor = this._drawnView = this._labelsDue = undefined;
+        this.update();
+    }
+
     setDom(element: HTMLElement) {
         if (this._dom) {
             this._resizeObserver.unobserve(this._dom);
         }
         this._dom = element;
+        if (this._touchMode) element.style.overflow = "hidden";
 
         this._renderer.domElement.remove();
         this._renderer.domElement.style.userSelect = "none";
@@ -352,19 +396,108 @@ export class ThreeView extends Observable implements IView {
         requestAnimationFrame(() => {
             this.animate();
         });
+        if (this._touchMode) {
+            this.animateTouch(performance.now());
+            return;
+        }
         if (!this._needsUpdate) return;
 
         // _needsUpdate is set on every pan/zoom/resize, so this is exactly when the
         // grid's visible extent and anything else sized in pixels may have changed.
         this._grid.update();
         this.updateScreenScales();
-
-        const dir = this.camera.position.clone().sub(this.cameraController.target);
-        this.dynamicLight.position.copy(dir);
-        this._renderer.render(this._scene, this.camera);
+        this.renderScene();
         this._cssRenderer.render(this._scene, this.camera);
 
         this._needsUpdate = false;
+    }
+
+    private renderScene() {
+        const dir = this.camera.position.clone().sub(this.cameraController.target);
+        this.dynamicLight.position.copy(dir);
+        this._renderer.render(this._scene, this.camera);
+    }
+
+    /** One frame in touch mode - see there. */
+    private animateTouch(now: number) {
+        if (this._needsUpdate) {
+            this._needsUpdate = false;
+            this.drawTouchFrame();
+            // From the end of the frame: a slow phone may take this long over one, and would
+            // otherwise lay out every word in the middle of a drag.
+            this._labelsDue = performance.now() + LABELS_SETTLE_MS;
+        } else if (this._labelsDue !== undefined && now >= this._labelsDue) {
+            this.layOutLabels();
+        }
+    }
+
+    private drawTouchFrame() {
+        const shown = this.cameraController.shown;
+        const moved = this._drawnView !== undefined && !sameView(this._drawnView, shown);
+        this._drawnView = shown;
+        this._grid.update();
+        setScreenDashScale(this.height / shown.height);
+        if (moved) this.renderMoved();
+        else this.renderScene();
+
+        if (this._labelsFor === undefined) return;
+        if (!sameView(this._labelsFor, shown)) {
+            const { scale, x, y } = layerShift(this._labelsFor, shown, this);
+            this._cssRenderer.domElement.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+        } else {
+            this._cssRenderer.domElement.style.transform = "";
+            // What is being drawn or measured has its value beside it, now.
+            // (It renders any object; only its types ask for a whole scene.)
+            this._cssRenderer.render(this.content.cssObjects as unknown as Scene, this.camera);
+        }
+    }
+
+    /**
+     * Draws a scene in which only the camera has moved. Working out again where each of
+     * some ten thousand objects is costs more than drawing them. Anything that changed in
+     * this very frame is put right by layOutLabels a moment later.
+     */
+    private renderMoved() {
+        this._grid.updatePlace();
+        this._scene.matrixWorldAutoUpdate = false;
+        this.content.onlyCameraMoved = true;
+        try {
+            this.renderScene();
+        } finally {
+            this._scene.matrixWorldAutoUpdate = true;
+            this.content.onlyCameraMoved = false;
+        }
+    }
+
+    /** The view stands still: a full frame, with the words that can be read in their places. */
+    private layOutLabels() {
+        this._labelsDue = undefined;
+        this.renderScene();
+
+        const shown = this.cameraController.shown;
+        const pixelsPerUnit = this.height / shown.height;
+        const shows = (height: number, length: number, anchor: Vector3) =>
+            labelShows(
+                height * pixelsPerUnit,
+                this.width / 2 + (anchor.x - shown.x) * pixelsPerUnit,
+                this.height / 2 - (anchor.y - shown.y) * pixelsPerUnit,
+                length * pixelsPerUnit,
+                this,
+            );
+        // All are resized before any is measured - see updateScreenScales.
+        const resized: ThreeText[] = [];
+        this.content.visualShapes.traverse((object) => {
+            if (object instanceof ThreeText) {
+                if (object.showLabel(shows) && object.updateScale(pixelsPerUnit)) resized.push(object);
+            } else if (object instanceof ThreeDimension) {
+                object.showArrows(pixelsPerUnit);
+                if (object.showLabel(shows)) object.updateScale(pixelsPerUnit);
+            }
+        });
+        this._cssRenderer.domElement.style.transform = "";
+        this._cssRenderer.render(this._scene, this.camera);
+        for (const text of resized) text.fitHitPlane();
+        this._labelsFor = this._drawnView = shown;
     }
 
     /**

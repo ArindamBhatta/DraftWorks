@@ -11,11 +11,14 @@ import {
     formatArea,
     formatFactor,
     formatLength,
+    formatScale,
+    NO_SCALE,
     netAreaMm2,
     nextNumber,
     type Part,
     type PartSource,
     type Point2,
+    parseScale,
     parseWrittenMm,
     pickMessage,
     pointsToMm,
@@ -25,6 +28,7 @@ import {
     type ScaleCheck,
     scaleFrom,
     totalLengthMm,
+    typedScale,
 } from "./measure";
 import { dimensionEnds, firstChain, regionAt, visibleTexts } from "./objects";
 import { Overlay, OverlayColors } from "./overlay";
@@ -75,8 +79,9 @@ function colorOf(part: Part): number {
  *
  * In pick mode (`mode=pick`, `mode=bbs`) the same total is CivilSite's pour or bar
  * bending schedule: beams can be added, and "Use this area" sends it back - see
- * pickMessage. Each part is first checked against
- * written dimensions, because a drawing may not be drawn at real size.
+ * pickMessage. A drawing may not be drawn at real size, so CivilSite's engineer says its
+ * scale before anything is picked (`scale=ask`); with an older CivilSite each part is checked
+ * against written dimensions instead.
  */
 export class AreaPanel {
     private readonly entries: Entry[] = [];
@@ -87,6 +92,9 @@ export class AreaPanel {
     private subtract = false;
     expanded = false;
     private hidden = false;
+    /** With `scale=ask`: the whole drawing's scale, once the engineer has said it. */
+    private scale: Scale | undefined;
+    private asking = false;
 
     constructor(
         readonly viewer: Viewer,
@@ -144,7 +152,22 @@ export class AreaPanel {
     reset() {
         for (const entry of this.entries) entry.overlay.clear(false);
         this.entries.length = 0;
+        this.scale = undefined;
         this.render();
+    }
+
+    /** A drawing has opened: its scale comes before any area. */
+    start() {
+        if (this.asksScale) void this.askScale();
+    }
+
+    private get asksScale() {
+        return this.pick && this.viewer.options.askScale === true;
+    }
+
+    /** What drawn lengths are multiplied by: 1 until the engineer gives a scale. */
+    get factor(): number {
+        return this.scale?.state === "ok" ? this.scale.factor : 1;
     }
 
     private update() {
@@ -187,7 +210,7 @@ export class AreaPanel {
             value: (points) =>
                 I18n.translate(
                     "civilsite.area{0}",
-                    points.length >= 3 ? formatArea(tracedAreaMm2(points)) : "–",
+                    points.length >= 3 ? formatArea(tracedAreaMm2(points) * this.factor ** 2) : "–",
                 ),
         });
         const points = traced?.points;
@@ -242,8 +265,7 @@ export class AreaPanel {
         };
         const overlay = new Overlay(view.document);
         overlay.showSegments(region.outline, colorOf(part));
-        this.entries.push({ part, overlay, outline: region.outline });
-        this.render();
+        this.addEntry({ part, overlay, outline: region.outline });
     }
 
     private async addBeam() {
@@ -269,7 +291,12 @@ export class AreaPanel {
         if (!view) return;
         const overlay = new Overlay(view.document);
         overlay.show(points, closed, colorOf(part));
-        this.entries.push({ part, overlay, outline: segmentsThrough(points, closed) });
+        this.addEntry({ part, overlay, outline: segmentsThrough(points, closed) });
+    }
+
+    private addEntry(entry: Entry) {
+        if (this.asksScale) entry.part.scale = this.scale;
+        this.entries.push(entry);
         this.render();
     }
 
@@ -283,7 +310,7 @@ export class AreaPanel {
 
     private render() {
         const parts = this.entries.map((e) => correctedPart(e.part));
-        this.list.replaceChildren();
+        this.list.replaceChildren(...this.scaleRow());
         if (parts.length === 0) {
             this.list.append(
                 el("div", { className: "dw-empty", textContent: I18n.translate("civilsite.pick.empty") }),
@@ -303,9 +330,14 @@ export class AreaPanel {
                 onclick: () => this.remove(entry),
             });
             const name = el("span", { className: "dw-name" }, swatch(hex(colorOf(part))), part.name);
-            if (part.perimeterMm !== undefined) {
-                name.append(el("span", { className: "dw-sub", textContent: formatLength(part.perimeterMm) }));
-            }
+            // With a scale given by hand, the two sides say at once if it was the right one.
+            const sub =
+                part.kind === "beam" || part.perimeterMm === undefined
+                    ? undefined
+                    : this.asksScale
+                      ? this.sides(entry)
+                      : formatLength(part.perimeterMm);
+            if (sub) name.append(el("span", { className: "dw-sub", textContent: sub }));
             this.list.append(
                 el(
                     "div",
@@ -333,7 +365,7 @@ export class AreaPanel {
     /** The row's scale: ×30, Not to scale, Not checked. Tapping it clears the check. */
     private scaleState(entry: Entry): HTMLElement[] {
         const { scale } = entry.part;
-        if (!scale) return [];
+        if (!scale || this.asksScale) return [];
         const text =
             scale.state === "ok"
                 ? formatFactor(scale.factor)
@@ -353,6 +385,186 @@ export class AreaPanel {
                 },
             }),
         ];
+    }
+
+    // ------------------------------------------------------------ scale=ask
+
+    /** "Scale 1 : 50" or "No scale" over the parts, with Change. */
+    private scaleRow(): HTMLElement[] {
+        const { scale } = this;
+        if (!this.asksScale || scale?.state !== "ok") return [];
+        const text =
+            scale.source === "none"
+                ? I18n.translate("civilsite.scale.noScale")
+                : I18n.translate("civilsite.scale.is{0}", formatScale(scale.factor));
+        return [
+            el(
+                "div",
+                { className: "dw-row" },
+                el("span", { className: "dw-name", textContent: text }),
+                button("civilsite.scale.change", () => void this.askScale(), "dw-scale"),
+            ),
+        ];
+    }
+
+    /** One scale for the whole drawing, also for what is already picked. */
+    private setScale(scale: Scale) {
+        this.scale = scale;
+        for (const entry of this.entries) entry.part.scale = scale;
+        this.render();
+    }
+
+    /**
+     * Asks whether the drawing has a scale, and which. The drawing can be moved meanwhile,
+     * to find where it is written. `typeIt` goes straight to the number.
+     */
+    private async askScale(typeIt = false): Promise<void> {
+        if (this.asking) return;
+        this.asking = true;
+        this.viewer.clearResult();
+        try {
+            await this.viewer.run(async () => {
+                for (let typing = typeIt; ; typing = false) {
+                    const answer = typing ? "yes" : await this.askHasScale();
+                    if (answer === "keep") return;
+                    if (answer === "no") {
+                        this.setScale(NO_SCALE);
+                        return;
+                    }
+                    const factor = await this.askFactor();
+                    if (factor === "back") continue;
+                    this.setScale(typedScale(factor));
+                    return;
+                }
+            }, true);
+        } finally {
+            this.asking = false;
+        }
+    }
+
+    private askHasScale() {
+        return this.viewer.ask<"yes" | "no" | "keep">(
+            I18n.translate("civilsite.scale.has"),
+            I18n.translate("civilsite.scale.has.tip"),
+            [
+                { label: "civilsite.scale.no", answer: () => "no" },
+                { label: "civilsite.scale.yes", answer: () => "yes", className: "dw-primary" },
+                // Only once there is an answer to keep.
+                ...(this.scale
+                    ? [
+                          {
+                              label: "civilsite.cancel" as const,
+                              answer: () => "keep" as const,
+                              className: "dw-danger",
+                          },
+                      ]
+                    : []),
+            ],
+        );
+    }
+
+    private askFactor() {
+        const input = el("input", {
+            type: "text",
+            inputMode: "decimal",
+            autocomplete: "off",
+            className: "dw-input",
+            placeholder: "50",
+        });
+        return this.viewer.ask<number | "back">(
+            I18n.translate("civilsite.scale.which"),
+            I18n.translate("civilsite.scale.which.tip"),
+            [
+                {
+                    label: "civilsite.scale.ok",
+                    className: "dw-primary",
+                    answer: () => {
+                        const factor = parseScale(input.value);
+                        if (factor === undefined) {
+                            PubSub.default.pub("showToast", "toast.civilsite.scaleFactor");
+                        }
+                        return factor;
+                    },
+                },
+                { label: "civilsite.scale.back", answer: () => "back" },
+            ],
+            input,
+        );
+    }
+
+    /**
+     * "Is this the real size?" for a scale typed by hand, on the largest part. "1 : 50" is
+     * often only how the sheet is printed, over lines drawn at real size, and the area would
+     * then come out 2500 times too big. False if the engineer cancelled.
+     */
+    private async confirmScale(): Promise<boolean> {
+        while (this.scale?.state === "ok" && this.scale.source === "typed") {
+            const entry = this.largest();
+            const view = this.viewer.view;
+            if (!entry || !view) return false;
+            const highlight = new Overlay(view.document);
+            highlight.showSegments(entry.outline, OverlayColors.measure);
+            const part = correctedPart(entry.part);
+            const size =
+                part.kind === "beam"
+                    ? formatLength(part.lengthMm ?? 0)
+                    : `${this.sides(entry)}, ${formatArea(part.areaMm2 ?? 0)}`;
+            const answer = await this.viewer.run(
+                () =>
+                    this.viewer.ask<"yes" | "change" | "cancel">(
+                        `${part.name}: ${size}`,
+                        I18n.translate("civilsite.scale.isReal"),
+                        [
+                            { label: "civilsite.scale.yes", answer: () => "yes", className: "dw-primary" },
+                            { label: "civilsite.scale.noChange", answer: () => "change" },
+                            { label: "civilsite.cancel", answer: () => "cancel", className: "dw-danger" },
+                        ],
+                    ),
+                true,
+            );
+            highlight.clear();
+            if (answer === "yes") return true;
+            if (answer === "cancel") return false;
+            await this.askScale(true);
+        }
+        return this.scale !== undefined;
+    }
+
+    /** The biggest area; with beams only, the longest one. */
+    private largest(): Entry | undefined {
+        const size = ({ part }: Entry) => (part.kind === "beam" ? 0 : (part.areaMm2 ?? 0));
+        const length = ({ part }: Entry) => part.lengthMm ?? 0;
+        return [...this.entries].sort((a, b) => size(b) - size(a) || length(b) - length(a))[0];
+    }
+
+    /** "6.00 m × 4.50 m", along its longest straight edge and across it. */
+    private sides(entry: Entry): string {
+        const o = entry.outline;
+        let longest: Line2 = [
+            [0, 0],
+            [1, 0],
+        ];
+        let length = 0;
+        for (let i = 0; i + 5 < o.length; i += 6) {
+            const edge: Line2 = [
+                [o[i], o[i + 1]],
+                [o[i + 3], o[i + 4]],
+            ];
+            const d = distance(edge[0], edge[1]);
+            if (d > length) [longest, length] = [edge, d];
+        }
+        return this.extent(entry, entry.part, longest);
+    }
+
+    /** How long the part is along a line and how wide across it, at real size. */
+    private extent(entry: Entry, part: Part, along: Line2): string {
+        const k = UnitSetup.millimetresPerUnit() * factorOf(part);
+        const points: Point2[] = [];
+        for (let i = 0; i + 2 < entry.outline.length; i += 3) {
+            points.push([entry.outline[i], entry.outline[i + 1]]);
+        }
+        const [length, width] = extentAlong(points, along);
+        return `${formatLength(length * k)} × ${formatLength(width * k)}`;
     }
 
     // ------------------------------------------------------------ scale check
@@ -516,13 +728,7 @@ export class AreaPanel {
     private realSize(entry: Entry, scale: Scale, along: Line2): string {
         const part = correctedPart({ ...entry.part, scale });
         if (part.kind === "beam") return formatLength(part.lengthMm ?? 0);
-        const k = UnitSetup.millimetresPerUnit() * factorOf(part);
-        const points: Point2[] = [];
-        for (let i = 0; i + 2 < entry.outline.length; i += 3) {
-            points.push([entry.outline[i], entry.outline[i + 1]]);
-        }
-        const [length, width] = extentAlong(points, along);
-        return `${formatLength(length * k)} × ${formatLength(width * k)}, ${formatArea(part.areaMm2 ?? 0)}`;
+        return `${this.extent(entry, part, along)}, ${formatArea(part.areaMm2 ?? 0)}`;
     }
 
     /**
@@ -630,7 +836,10 @@ export class AreaPanel {
             PubSub.default.pub("showToast", "toast.civilsite.nothingPicked");
             return;
         }
-        if (this.entries.some((e) => !e.part.scale)) {
+        if (this.asksScale) {
+            if (!this.scale) await this.askScale();
+            if (!(await this.confirmScale())) return;
+        } else if (this.entries.some((e) => !e.part.scale)) {
             const checked = await this.viewer.run(() => this.checkScales());
             if (!checked) return;
         }

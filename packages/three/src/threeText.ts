@@ -25,6 +25,8 @@ import type { ThreeVisualContext } from "./threeVisualContext";
 
 const HIGHLIGHT_COLOR = "#00ffff";
 
+const _anchor = new Vector3();
+
 /**
  * Renders one TextAnnotation - both AutoCAD's TEXT and its MTEXT, which differ only in
  * whether the block wraps.
@@ -79,7 +81,9 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
 
         this._hitPlane = new Mesh(
             new PlaneGeometry(1, 1),
-            new MeshBasicMaterial({ transparent: true, opacity: 0, side: DoubleSide, depthWrite: false }),
+            // Invisible to the renderer, not just see-through: a see-through quad is still
+            // drawn, twice, for every text on every frame. Raycasting does not mind.
+            new MeshBasicMaterial({ visible: false, side: DoubleSide }),
         );
         this._hitPlane.layers.set(Constants.Layers.Wireframe);
 
@@ -159,6 +163,17 @@ export class ThreeText extends Object3D implements IVisualObject, IHighlightable
             : "";
         this.applyTransform();
         return true;
+    }
+
+    /**
+     * Draws the text or leaves it out; it stays clickable. `shows` gets its height and its
+     * length in drawing units and where it is anchored. See ThreeView.touchMode.
+     */
+    showLabel(shows: (height: number, length: number, anchor: Vector3) => boolean): boolean {
+        const { width, height } = this.annotation.layout();
+        _anchor.setFromMatrixPosition(this._label.matrixWorld);
+        this._label.visible = shows(this.annotation.height, Math.hypot(width, height), _anchor);
+        return this._label.visible;
     }
 
     /** Re-fits the pick quad to what the browser laid out. Only reads the DOM - see updateScale. */

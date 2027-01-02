@@ -83,7 +83,9 @@ export class ThreeVisualContext implements IVisualContext {
         // After three has updated every world matrix and before it draws anything, so
         // the batches see each object's final position and state for this very frame.
         // Every render of this scene goes through here, whichever view or snapshot asks.
-        scene.onBeforeRender = () => this.edgeBatcher.sync();
+        scene.onBeforeRender = () => {
+            if (!this.onlyCameraMoved) this.edgeBatcher.sync();
+        };
         visual.document.modelManager.addNodeObserver(this.handleNodeChanged);
         visual.document.modelManager.materials.onCollectionChanged(this.onMaterialCollectionChanged);
 
@@ -92,6 +94,12 @@ export class ThreeVisualContext implements IVisualContext {
         layers.forEach((x) => x.onPropertyChanged(this.onLayerPropertyChanged));
         PubSub.default.sub("drawingSetupChanged", this.onDrawingSetupChanged);
     }
+
+    /**
+     * Set by a view for a frame in which nothing but its camera moved: every object is where
+     * it was, so the batches are right as they are. See ThreeView.touchMode.
+     */
+    onlyCameraMoved = false;
 
     private redrawQueued = false;
 

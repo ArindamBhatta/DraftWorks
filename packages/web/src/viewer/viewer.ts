@@ -43,6 +43,19 @@ type TouchSnap = { -readonly [K in keyof typeof TOUCH_SNAP]: Config[K] };
 /** ThreeViewHandler's switch, seen from here without depending on the renderer. */
 interface PanSwitch {
     panMode?: boolean;
+    smoothTouch?: boolean;
+}
+
+/** ThreeView's switch, the same way. */
+interface TouchSwitch {
+    touchMode?: boolean;
+}
+
+export interface ViewerOptions {
+    /** Opened by CivilSite: its Centre button, and the fast touch screen. */
+    civilSite?: boolean;
+    /** Ask the drawing's scale before an area is picked - see AreaPanel. */
+    askScale?: boolean;
 }
 
 /** What a tool asks `Viewer.trace` for. */
@@ -87,12 +100,16 @@ export interface Traced {
  * - **View**: Fit and Pan.
  * - **Area**: AutoCAD's AREA, a running total of added and subtracted areas; in pick
  *   mode it is sent to CivilSite (see areaPanel.ts).
- * - **Open**: another drawing.
+ * - **Open**: another drawing. Not where CivilSite wants an area from the one it gave.
+ *
+ * Inside CivilSite a Centre button is always there too, also while corners are tapped.
  *
  * Nothing it draws is saved into the drawing.
  */
 export class Viewer {
     private busyDepth = 0;
+    /** The running tool only asks something: one finger still moves the drawing. */
+    private panWhileBusy = false;
     private readonly chips: ChipBar;
     private readonly sheet = new ToolSheet();
     private bottom: HTMLElement | undefined;
@@ -107,6 +124,7 @@ export class Viewer {
         channel: HostChannel | undefined,
         /** Picks another drawing: the Open chip. */
         open?: () => void,
+        readonly options: ViewerOptions = {},
     ) {
         document.documentElement.classList.add("dw-viewer");
         useViewerCss();
@@ -119,6 +137,8 @@ export class Viewer {
             { label: "phone.chip.area", onTap: this.toggleArea, primary: mode !== "view" },
             ...(open ? [{ label: "phone.chip.open" as I18nKeys, onTap: open }] : []),
         ]);
+
+        if (options.civilSite) document.body.append(this.centreButton());
 
         PubSub.default.sub("activeViewChanged", this.applyNavigation);
         this.applyNavigation(app.activeView);
@@ -135,6 +155,7 @@ export class Viewer {
         this.area.reset();
         this.applyNavigation(this.app.activeView);
         setTimeout(() => this.showMain(), 250);
+        this.area.start();
     }
 
     get view(): IView | undefined {
@@ -175,7 +196,12 @@ export class Viewer {
     private readonly applyNavigation = (view: IView | undefined) => {
         const visual = view?.document.visual;
         if (!visual) return;
-        (visual.viewHandler as PanSwitch).panMode = !this.busy;
+        const handler = visual.viewHandler as PanSwitch;
+        handler.panMode = !this.busy || this.panWhileBusy;
+        if (this.options.civilSite) {
+            handler.smoothTouch = true;
+            (view as TouchSwitch).touchMode = true;
+        }
         visual.defaultEventHandler.isEnabled = false;
     };
 
@@ -191,8 +217,17 @@ export class Viewer {
     };
 
     private showMain() {
-        this.view?.cameraController.fitContent("main");
+        const camera = this.view?.cameraController;
+        if (this.options.civilSite) camera?.centre();
+        else camera?.fitContent("main");
         this.view?.update();
+    }
+
+    /** Brings the whole drawing back to the middle. Corners already tapped stay. */
+    private centreButton(): HTMLButtonElement {
+        const centre = button("civilsite.centre", () => this.showMain(), "dw-centre");
+        centre.prepend(el("span", { className: "dw-centre-icon" }));
+        return centre;
     }
 
     /** Panning is what one finger already does; this says so, until Done. */
@@ -211,9 +246,11 @@ export class Viewer {
     /**
      * Runs a tool: chips and the area panel step aside, taps pick rather than pan, and
      * snapping is set for a finger. Nests, so a tool made of several traces stays busy
-     * between them.
+     * between them. With `pan` one finger goes on moving the drawing: the tool only asks
+     * something, and the answer may be written somewhere on it.
      */
-    async run<T>(tool: () => Promise<T>): Promise<T> {
+    async run<T>(tool: () => Promise<T>, pan = false): Promise<T> {
+        if (!this.busy) this.panWhileBusy = pan;
         this.begin();
         try {
             return await tool();

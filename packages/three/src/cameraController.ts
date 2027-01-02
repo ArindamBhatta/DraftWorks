@@ -8,7 +8,7 @@ import {
 
 import { Box3, Camera, MathUtils, type Object3D, OrthographicCamera, Sphere, Vector3 } from "three";
 import { Constants } from "./constants";
-import { mainBox } from "./mainBox";
+import { FAR_ON_PHONE, mainBox } from "./mainBox";
 
 import type { ThreeGeometry } from "./threeGeometry";
 
@@ -32,6 +32,8 @@ const DEFAULT_FRUSTUM_HALF_HEIGHT = 500;
 // Slack left around the content by fitContent, so a fitted drawing doesn't touch the
 // viewport edges.
 const FIT_MARGIN = 1.1;
+/** As FIT_MARGIN, for centre: a phone has no room to spare. */
+const CENTRE_MARGIN = 1.04;
 const SHAPE_EMPTY_SIZE = 800;
 
 /**
@@ -190,6 +192,21 @@ export class CameraController extends Observable implements ICameraController {
         this.updateCameraPosionTarget();
     }
 
+    centre(): void {
+        const context = this.view.document.visual.context as ThreeVisualContext;
+        const box = mainBox(this.boxesIn(context), FAR_ON_PHONE);
+        if (box.isEmpty()) {
+            this.fitContent();
+            return;
+        }
+        const size = box.getSize(new Vector3());
+        const { x, y } = box.getCenter(new Vector3());
+        // By its width and height, not by the circle around it as fitContent does: on a
+        // tall phone screen that circle leaves a wide plan at half the size it could be.
+        const halfHeight = Math.max(size.y / 2, size.x / 2 / (this._width / this._height));
+        this.show({ x, y, height: (halfHeight || SHAPE_EMPTY_SIZE) * 2 * CENTRE_MARGIN });
+    }
+
     get shown(): DrawingView {
         return { x: this._target.x, y: this._target.y, height: this._frustumHalfHeight * 2 };
     }
@@ -212,12 +229,7 @@ export class CameraController extends Observable implements ICameraController {
         const shapes = this.view.document.selection.getSelectedVisualNodes();
         if (shapes.length === 0) {
             if (part === "all") return content;
-            // Down to the lines and faces: an imported file is one group.
-            const boxes: Box3[] = [];
-            context.visualShapes.traverse((x) => {
-                if ("geometry" in x) boxes.push(new Box3().setFromObject(x));
-            });
-            return this.sphereOfBox(mainBox(boxes));
+            return this.sphereOfBox(mainBox(this.boxesIn(context)));
         }
 
         const box = new Box3();
@@ -226,6 +238,15 @@ export class CameraController extends Observable implements ICameraController {
             box.union(new Box3().setFromObject(threeGeometry));
         }
         return this.sphereOfBox(box);
+    }
+
+    /** One box per line and face, not per object: an imported file is one group. */
+    private boxesIn(context: ThreeVisualContext) {
+        const boxes: Box3[] = [];
+        context.visualShapes.traverse((x) => {
+            if ("geometry" in x) boxes.push(new Box3().setFromObject(x));
+        });
+        return boxes;
     }
 
     private sphereOf(object: Object3D) {
@@ -243,13 +264,17 @@ export class CameraController extends Observable implements ICameraController {
     }
 
     zoom(x: number, y: number, delta: number): void {
+        this.magnify(x, y, delta > 0 ? 1 / ZOOM_STEP : ZOOM_STEP);
+    }
+
+    magnify(x: number, y: number, times: number): void {
         // The world point under the cursor, taken before the frustum changes - it is the
         // one point the zoom has to leave standing still.
         const anchor = this.screenToTargetPlane(x, y);
         const { forward } = this.screenAxes();
 
         const previous = this._frustumHalfHeight;
-        this._frustumHalfHeight = this.clampFrustum(delta > 0 ? previous * ZOOM_STEP : previous / ZOOM_STEP);
+        this._frustumHalfHeight = this.clampFrustum(previous / times);
         // Close the target on the anchor by exactly the fraction the frustum shrank.
         // Reading the ratio back off the clamped value keeps the two honest: at a zoom
         // limit the scale is 1, so the view neither magnifies nor slides.

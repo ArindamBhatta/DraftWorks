@@ -18,6 +18,11 @@ export interface StartupParams {
     readonly host: string | undefined;
     /** Only read when a host opened us: the laptop link has no viewer. */
     readonly mode: HostMode | undefined;
+    /**
+     * `scale=ask`: the engineer says the drawing's scale before picking an area. Without it
+     * each part is checked against written dimensions, which is all an older CivilSite reads.
+     */
+    readonly askScale: boolean;
 }
 
 export function parseStartupParams(search: string): StartupParams {
@@ -29,5 +34,6 @@ export function parseStartupParams(search: string): StartupParams {
         fileUrl: params.get("url") ?? params.get("model") ?? undefined,
         host,
         mode: host === "civilsite" && mode && MODES.includes(mode) ? (mode as HostMode) : undefined,
+        askScale: host === "civilsite" && params.get("scale") === "ask",
     };
 }

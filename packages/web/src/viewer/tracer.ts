@@ -3,6 +3,7 @@ import {
     Dimensions,
     I18n,
     type I18nKeys,
+    type IEventHandler,
     type IView,
     MeshDataUtils,
     type PointSnapData,
@@ -61,6 +62,8 @@ export class Tracer {
     private request: "undo" | "close" | "cancel" | undefined;
     private readonly pointers = new Set<number>();
     private multiTouch = false;
+    /** The picking that stands still for a two-finger move - see beforeMove. */
+    private paused: IEventHandler | undefined;
     /** Where the finger (or mouse) last was, in view pixels: what a tap was aimed at. */
     screen: { x: number; y: number } | undefined;
 
@@ -104,6 +107,7 @@ export class Tracer {
     async run(): Promise<XYZ[] | undefined> {
         const target = this.view.dom;
         target?.addEventListener("pointerdown", this.onDown, true);
+        target?.addEventListener("pointermove", this.beforeMove, true);
         window.addEventListener("pointermove", this.onMove);
         window.addEventListener("pointerup", this.onUp);
         window.addEventListener("pointercancel", this.onUp);
@@ -111,6 +115,8 @@ export class Tracer {
             return await this.loop();
         } finally {
             target?.removeEventListener("pointerdown", this.onDown, true);
+            target?.removeEventListener("pointermove", this.beforeMove, true);
+            this.snapAgain();
             window.removeEventListener("pointermove", this.onMove);
             window.removeEventListener("pointerup", this.onUp);
             window.removeEventListener("pointercancel", this.onUp);
@@ -214,11 +220,31 @@ export class Tracer {
             this.multiTouch = true;
             this.magnifier.finger = undefined;
         } else {
+            // A new touch: a pinch before it that picked nothing must not eat this tap.
+            this.multiTouch = false;
             this.magnifier.finger = { x: event.clientX, y: event.clientY };
         }
     };
 
+    /**
+     * Two fingers move the view and pick nothing, so nothing is looked for under them: in a
+     * big drawing that takes longer than drawing it. Only for this one event - see onMove.
+     */
+    private readonly beforeMove = (event: PointerEvent) => {
+        if (!this.pointers.has(event.pointerId) || this.pointers.size < 2) return;
+        const { eventHandler } = this.view.document.visual;
+        if (!eventHandler.isEnabled) return;
+        eventHandler.isEnabled = false;
+        this.paused = eventHandler;
+    };
+
+    private snapAgain() {
+        if (this.paused) this.paused.isEnabled = true;
+        this.paused = undefined;
+    }
+
     private readonly onMove = (event: PointerEvent) => {
+        this.snapAgain();
         if (event.pointerType === "mouse") this.aim(event);
         if (!this.pointers.has(event.pointerId) || this.pointers.size > 1) return;
         this.aim(event);

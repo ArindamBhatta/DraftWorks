@@ -98,6 +98,12 @@ export class ThreeGrid implements IDisposable {
         this.view.update();
     };
 
+    /** Puts the grid where `update` left it, for a frame that moves nothing else in the scene. */
+    updatePlace() {
+        this._minor.updateMatrixWorld();
+        this._major.updateMatrixWorld();
+    }
+
     /** Called from the view's render tick, i.e. whenever the camera may have moved. */
     update() {
         const visible = Config.instance.enableGrid;
