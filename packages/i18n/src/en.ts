@@ -1062,6 +1062,7 @@ export default {
         "toast.read.error": "Read error",
         "toast.select.noSelected": "No selected",
         "toast.civilsite.nothingPicked": "Nothing picked yet. Add an area or a beam first.",
+        "toast.civilsite.linesCross": "The lines cross. Undo, then tap the corners in order around the area",
         "toast.civilsite.needThreeCorners": "Tap at least 3 corners first",
         "toast.civilsite.noCorner": "No corner there. Tap closer to a line end or a crossing.",
         "toast.civilsite.notALine": "That is not a line. Tap a beam line.",

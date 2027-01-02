@@ -307,6 +307,9 @@ export class ThreeView extends Observable implements IView {
         // Words just outside the screen are there before the next drag brings them in, so
         // the layer shows them and the screen around it cuts them off.
         layer.overflow = value ? "visible" : "hidden";
+        // A touch is measured from what it lands on. Landing on this layer, which moves with
+        // the drawing, the finger would seem to jump back at every move, and the view shakes.
+        layer.pointerEvents = value ? "none" : "";
         if (this._dom) this._dom.style.overflow = value ? "hidden" : "";
         this._labelsFor = this._drawnView = this._labelsDue = undefined;
         this.update();

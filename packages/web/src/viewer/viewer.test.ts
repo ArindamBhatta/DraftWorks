@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "@rstest/core";
 import { parseStartupParams } from "../startupParams";
 import {
     angleBetween,
+    aroundOrder,
     extentAlong,
     formatArea,
     formatDistance,
@@ -878,4 +879,37 @@ test("the Centre button is CivilSite's only, and stays while a tool runs", async
         await tap("civilsite.centre");
     });
     expect(moves).toEqual(["centre"]);
+});
+
+test("four corners tapped crosswise are put in order round the area", () => {
+    const [a, b, c, d] = [
+        [0, 0],
+        [6000, 0],
+        [6000, 4000],
+        [0, 4000],
+    ] as const;
+    for (const tapped of [
+        [a, b, c, d],
+        [a, b, d, c],
+        [a, c, b, d],
+        [a, c, d, b],
+        [c, a, b, d],
+    ]) {
+        const order = aroundOrder(tapped)!;
+        expect(polygonArea(order.map((i) => tapped[i]))).toBe(24e6);
+    }
+});
+
+test("more corners whose lines cross are not guessed at; an L-shape is left alone", () => {
+    const l = [
+        [0, 0],
+        [6, 0],
+        [6, 2],
+        [2, 2],
+        [2, 4],
+        [0, 4],
+    ] as const;
+    expect(aroundOrder(l)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(aroundOrder([l[0], l[2], l[1], l[3], l[4], l[5]])).toBeUndefined();
+    expect(aroundOrder(l.slice(0, 3))).toEqual([0, 1, 2]);
 });

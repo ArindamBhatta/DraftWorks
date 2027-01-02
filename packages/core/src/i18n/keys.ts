@@ -1039,6 +1039,7 @@ export const I18N_KEYS = [
     "toast.read.error",
     "toast.select.noSelected",
     "toast.civilsite.nothingPicked",
+    "toast.civilsite.linesCross",
     "toast.civilsite.needThreeCorners",
     "toast.civilsite.noCorner",
     "toast.civilsite.notALine",

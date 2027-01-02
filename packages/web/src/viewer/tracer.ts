@@ -14,6 +14,7 @@ import {
     type XYZ,
 } from "@draftworks/core";
 import { Magnifier } from "./magnifier";
+import { aroundOrder } from "./measure";
 import { Overlay, outlineMesh } from "./overlay";
 
 /** A tap this close (screen px) to the first corner closes the shape. */
@@ -91,7 +92,19 @@ export class Tracer {
             PubSub.default.pub("showToast", "toast.civilsite.needThreeCorners");
             return;
         }
+        if (!this.outline()) return;
         this.stop("close");
+    }
+
+    /**
+     * The corners in order round the area, or the points of a path as they are. Undefined,
+     * and says so, if the lines cross in a way only the engineer can sort out.
+     */
+    private outline(): XYZ[] | undefined {
+        if (this.options.shape !== "polygon") return [...this.points];
+        const order = aroundOrder(this.points.map((p) => [p.x, p.y]));
+        if (!order) PubSub.default.pub("showToast", "toast.civilsite.linesCross");
+        return order?.map((i) => this.points[i]);
     }
 
     cancel() {
@@ -144,7 +157,7 @@ export class Tracer {
                 this.changed();
                 continue;
             }
-            if (request === "close") return [...this.points];
+            if (request === "close") return this.outline();
             // Cancel, or ESC on a keyboard.
             if (request === "cancel" || !result?.point) return undefined;
             if (this.multiTouch) continue;
@@ -162,7 +175,11 @@ export class Tracer {
                 PubSub.default.pub("showToast", "toast.civilsite.samePoint");
                 continue;
             }
-            if (shape === "polygon" && this.canClose && this.nearFirst(point)) return [...this.points];
+            if (shape === "polygon" && this.canClose && this.nearFirst(point)) {
+                const outline = this.outline();
+                if (outline) return outline;
+                continue;
+            }
             this.points.push(point);
             this.changed();
             if (this.points.length >= wanted) return [...this.points];

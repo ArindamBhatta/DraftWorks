@@ -163,6 +163,41 @@ export function angleBetween(a: readonly [Point2, Point2], b: readonly [Point2, 
     return (Math.atan2(Math.abs(ax * by - ay * bx), Math.abs(ax * bx + ay * by)) * 180) / Math.PI;
 }
 
+/** Whether two lines cross between their ends. Merely touching is not crossing. */
+function cross(a: Point2, b: Point2, c: Point2, d: Point2): boolean {
+    const side = (p: Point2, q: Point2, r: Point2) =>
+        Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+    return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+
+/** Whether the closed outline through the points, in their order, crosses itself. */
+export function crossesItself(points: readonly Point2[]): boolean {
+    const n = points.length;
+    for (let i = 0; i < n; i++) {
+        for (let j = i + 2; j < n; j++) {
+            if (cross(points[i], points[i + 1], points[j], points[(j + 1) % n])) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The order in which the corners go round the area, as indexes. Four corners tapped
+ * crosswise can only mean one shape, so they are put in order. More that cross can mean
+ * several: undefined, and the engineer has to tap them in order. An outline that crosses
+ * itself has no right area, so it must never be used as tapped.
+ */
+export function aroundOrder(points: readonly Point2[]): number[] | undefined {
+    const order = points.map((_, i) => i);
+    if (!crossesItself(points)) return order;
+    if (points.length !== 4) return undefined;
+    // Swapping two neighbours uncrosses one pair of sides; one of the two swaps does it.
+    return [
+        [0, 2, 1, 3],
+        [0, 1, 3, 2],
+    ].find((o) => !crossesItself(o.map((i) => points[i])));
+}
+
 /** How big the points are along a line, and across it. */
 export function extentAlong(points: readonly Point2[], line: readonly [Point2, Point2]): [number, number] {
     const length = distance(line[0], line[1]);

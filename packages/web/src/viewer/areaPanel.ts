@@ -3,6 +3,7 @@ import type { HostChannel } from "../civilSite";
 import { button, el, swatch } from "./dom";
 import {
     angleBetween,
+    aroundOrder,
     canReuse,
     correctedPart,
     distance,
@@ -207,11 +208,12 @@ export class AreaPanel {
             shape: "polygon",
             color,
             tip: "civilsite.tip.corners",
-            value: (points) =>
-                I18n.translate(
-                    "civilsite.area{0}",
-                    points.length >= 3 ? formatArea(tracedAreaMm2(points) * this.factor ** 2) : "–",
-                ),
+            value: (points) => {
+                const order =
+                    points.length >= 3 ? aroundOrder(points.map((p) => [p.x, p.y] as const)) : undefined;
+                const area = order && tracedAreaMm2(order.map((k) => points[k])) * this.factor ** 2;
+                return I18n.translate("civilsite.area{0}", area === undefined ? "–" : formatArea(area));
+            },
         });
         const points = traced?.points;
         if (!points || points.length < 3) return;
